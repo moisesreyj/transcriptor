@@ -1,0 +1,108 @@
+"""Uso:
+    python -m transcriptor vigilar                      # procesa todo lo que llegue a la carpeta de entrada
+    python -m transcriptor procesar audio1.mp3 audio2.m4a
+    python -m transcriptor procesar reunion.mp3 --sin-resumen
+    python -m transcriptor --modelo small procesar reunion.mp3        # probar rápido
+    python -m transcriptor --resumen-local procesar confidencial.mp3  # todo en tu PC (Ollama)
+    python -m transcriptor --voces procesar reunion.mp3               # separar y reconocer voces
+    python -m transcriptor etiquetar                    # poner nombre a las voces pendientes
+    python -m transcriptor voces                        # ver personas guardadas
+    python -m transcriptor voces --borrar "Juan"        # borrar la huella de voz de alguien
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+from . import config as mod_config
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="transcriptor", description="Transcribe y resume grabaciones de voz.")
+    p.add_argument("--config", default="config.yaml", help="ruta al archivo de configuración")
+    p.add_argument("--modelo", help="modelo de Whisper (sobrescribe la configuración)")
+    p.add_argument("--resumen-local", action="store_true", help="resumir con Ollama: nada sale de tu PC")
+    p.add_argument("--voces", action="store_true", help="separar y reconocer voces (aunque no esté en la config)")
+    sub = p.add_subparsers(dest="comando", required=True)
+
+    pr = sub.add_parser("procesar", help="procesa uno o varios audios")
+    pr.add_argument("archivos", nargs="+", type=Path)
+    pr.add_argument("--sin-resumen", action="store_true", help="solo transcribir")
+
+    sub.add_parser("vigilar", help="vigila la carpeta de entrada")
+
+    et = sub.add_parser("etiquetar", help="pon nombre a las voces (sin carpetas: todas las pendientes)")
+    et.add_argument("carpetas", nargs="*", type=Path)
+    et.add_argument("--todos", action="store_true", help="revisar también las reconocidas automáticamente")
+    et.add_argument("--sin-resumen", action="store_true", help="no regenerar el resumen con los nombres")
+
+    vo = sub.add_parser("voces", help="lista o borra personas de la biblioteca de voces")
+    vo.add_argument("--borrar", metavar="NOMBRE")
+
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+
+    cfg = mod_config.cargar(args.config)
+    if args.modelo:
+        cfg["transcripcion"]["modelo"] = args.modelo
+    if args.resumen_local:
+        cfg["resumen"]["motor"] = "ollama"
+    if args.voces:
+        cfg["hablantes"]["activo"] = True
+
+    from .proceso import Procesador
+
+    procesador = Procesador(cfg)
+
+    if args.comando == "procesar":
+        errores = 0
+        for archivo in args.archivos:
+            if not archivo.exists():
+                logging.error("No existe: %s", archivo)
+                errores += 1
+                continue
+            try:
+                procesador.procesar(archivo, con_resumen=False if args.sin_resumen else None)
+            except Exception as e:  # sigue con los demás archivos
+                logging.error("Falló %s: %s", archivo.name, e)
+                errores += 1
+        return 1 if errores else 0
+
+    if args.comando == "etiquetar":
+        carpetas = args.carpetas or procesador.carpetas_pendientes()
+        if not carpetas:
+            print("No hay grabaciones con voces pendientes de etiquetar.")
+            return 0
+        try:
+            for carpeta in carpetas:
+                procesador.etiquetar(carpeta, todos=args.todos, con_resumen=False if args.sin_resumen else None)
+        except (KeyboardInterrupt, EOFError):
+            print("\nEtiquetado interrumpido; lo ya confirmado quedó guardado.")
+        return 0
+
+    if args.comando == "voces":
+        bib = procesador.biblioteca()
+        if args.borrar:
+            if bib.borrar(args.borrar):
+                bib.guardar()
+                print(f"Se borró la huella de voz de {args.borrar}.")
+                return 0
+            print(f"No hay nadie llamado {args.borrar!r}.")
+            return 1
+        if not bib.personas:
+            print("La biblioteca de voces está vacía.")
+        for nombre in sorted(bib.personas):
+            print(f"- {nombre}: {len(bib.personas[nombre])} muestra(s)")
+        print(f"\nArchivo: {bib.ruta}")
+        return 0
+
+    from .vigilante import vigilar
+
+    vigilar(procesador, cfg)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

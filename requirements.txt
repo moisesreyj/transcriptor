@@ -1,0 +1,6 @@
+faster-whisper>=1.2
+# PyAV 19 quitó un parámetro que faster-whisper 1.2.1 usa para leer audio
+av<19
+anthropic>=2.17
+watchdog>=6.0
+PyYAML>=6.0

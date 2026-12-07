@@ -1,0 +1,148 @@
+# Transcriptor
+
+Convierte las grabaciones de tu grabadora en:
+
+- `transcripcion.txt` / `.srt` / `.json`: el texto completo con marcas de tiempo
+- `resumen.md`: título, resumen, puntos clave, decisiones, tareas y preguntas abiertas
+- `mapa.html`: mapa conceptual (ábrelo en el navegador; también se ve dentro de `resumen.md` en Obsidian)
+
+La transcripción se hace **en tu PC** (gratis y privada) con Whisper. El resumen y el mapa conceptual los hace:
+
+- **Claude** (por defecto): la mejor calidad. Solo se envía el *texto* de la transcripción y cuesta unos centavos por hora de audio.
+- **Ollama** (opcional): un modelo de IA que corre en tu PC. **Nada sale de tu equipo**, pero los resúmenes salen algo peores y tardan más.
+
+```
+entrada/reunion.mp3  →  salida/2026-12-06_1030_reunion/
+                           ├─ transcripcion.txt / .srt / .json
+                           ├─ resumen.md
+                           └─ mapa.html
+```
+
+## Instalación (Windows, en la Legion Go o en la ASUS)
+
+1. Instala Python 3.11 o superior desde python.org (marca "Add to PATH").
+2. En la carpeta del proyecto:
+
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\activate
+   pip install -r requirements.txt
+   copy config.example.yaml config.yaml
+   ```
+
+3. Edita `config.yaml`: pon las rutas de `carpeta_entrada` y `carpeta_salida`.
+4. Credenciales de Claude: inicia sesión con `ant auth login` (CLI de Anthropic) o crea una API key en https://platform.claude.com y define la variable:
+
+   ```powershell
+   setx ANTHROPIC_API_KEY "tu-clave"
+   ```
+
+La primera vez se descarga el modelo de Whisper (~1.6 GB para `large-v3-turbo`).
+
+## Uso
+
+```powershell
+# Probar rápido con un modelo pequeño
+python -m transcriptor --modelo small procesar "C:\Grabaciones\prueba.mp3"
+
+# Procesar uno o varios archivos
+python -m transcriptor procesar clase1.mp3 clase2.m4a
+
+# Solo transcribir, sin resumen
+python -m transcriptor procesar reunion.mp3 --sin-resumen
+
+# Modo automático: procesa todo lo que llegue a la carpeta de entrada
+python -m transcriptor vigilar
+
+# Reunión confidencial: resumen 100 % local con Ollama
+python -m transcriptor --resumen-local procesar confidencial.mp3
+```
+
+- Si el resumen falla (por ejemplo, sin internet), la transcripción ya quedó guardada. Al volver a ejecutar, **no se transcribe de nuevo**: solo se genera el resumen que faltó.
+- Los archivos que ya se procesaron se registran en `salida/.procesados.json` y no se repiten.
+- En `resumen.contexto` puedes dar pistas, por ejemplo: `"Son clases de derecho laboral"`. Así mejoran los resúmenes y la corrección de términos técnicos.
+
+## Resumen 100 % local con Ollama
+
+1. Instala Ollama desde https://ollama.com (en Windows queda corriendo en segundo plano).
+2. Descarga un modelo:
+
+   ```powershell
+   ollama pull qwen3:8b
+   ```
+
+3. Úsalo solo cuando lo necesites con `--resumen-local`, o siempre poniendo `motor: ollama` en `config.yaml`.
+
+| Modelo | RAM aprox. | Comentario |
+|---|---|---|
+| `qwen3:8b` (por defecto) | ~6 GB | Buen equilibrio y buen español |
+| `gemma3:12b` | ~9 GB | Mejores resúmenes, más lento |
+| `llama3.1:8b` | ~6 GB | Alternativa |
+
+Si un audio es largo y no cabe en el contexto del modelo (`contexto_tokens`), se resume **por partes**: primero saca notas de cada fragmento y luego arma el resumen final. Subir `contexto_tokens` (por ejemplo a 32768) mejora los resúmenes de audios largos, pero usa más RAM.
+
+En la Legion Go, con sus 16 GB compartidos, cierra los juegos y apps pesadas mientras resume.
+
+## Quién habla: separar y reconocer voces (opcional)
+
+La app separa las voces de la grabación y, una vez que **etiquetas a una persona, la reconoce sola en las siguientes grabaciones**.
+
+### Cómo funciona, como historia
+
+1. **Grabación 1.** La app no conoce a nadie: la transcripción sale con `HABLANTE_1`, `HABLANTE_2`... Claude añade al resumen una sección **"Posibles nombres"** con pistas (p. ej. *"le dicen 'gracias, Juan'"*).
+2. **Etiquetas.** `python -m transcriptor etiquetar` te muestra lo que dijo cada voz, un audio corto para escucharla (`muestras/HABLANTE_N.wav`) y te pide el nombre. La app guarda la **huella de voz** de cada persona y regenera la transcripción y el resumen con los nombres.
+3. **Grabación 2.** Si vuelve a hablar Juan, la app lo reconoce **sola**. Solo te pregunta por las voces nuevas, o te sugiere *"¿Es Ana? (55 %)"* cuando tiene dudas.
+4. **Si se equivoca**, corriges con `etiquetar --todos`: la muestra equivocada se quita de esa persona y la app aprende de la corrección.
+
+### Instalación
+
+1. `pip install -r requirements-voces.txt` (instala PyTorch, ~1–2 GB).
+2. Crea una cuenta gratis en https://huggingface.co, entra a https://huggingface.co/pyannote/speaker-diarization-community-1 y acepta las condiciones.
+3. Crea un token en *Settings → Access Tokens* (tipo "Read") y ponlo en `config.yaml` (`hablantes.token_huggingface`) o como variable: `setx HF_TOKEN "hf_..."`.
+4. Activa `hablantes.activo: true`, o usa `--voces` solo cuando lo necesites.
+
+### Uso
+
+```powershell
+python -m transcriptor --voces procesar reunion.mp3
+python -m transcriptor etiquetar               # todas las grabaciones con voces pendientes
+python -m transcriptor etiquetar --todos "salida\2026-12-06_1030_reunion"   # revisar/corregir todo
+python -m transcriptor voces                   # ver personas guardadas
+python -m transcriptor voces --borrar "Juan"   # borrar la huella de voz de alguien
+```
+
+Al etiquetar: **Enter** acepta la sugerencia (o lo deja para después), **`-`** ignora esa voz (ruido, TV, alguien que no importa).
+
+### Consejos
+
+- Si sabes cuántas personas hablan, pon `num_speakers`. Es lo que más mejora la separación.
+- Falla más con gente hablando al tiempo, voces muy parecidas o la grabadora lejos.
+- Los umbrales (`umbral_automatico` 0.65, `umbral_sugerencia` 0.40) son un punto de partida. Si confunde personas, sube `umbral_automatico`; si pregunta demasiado, bájalo.
+- **Privacidad:** las huellas de voz son datos biométricos (en Colombia, datos sensibles según la Ley 1581). Se guardan **solo en tu PC** (`salida/.voces.json`), nunca se envían a Claude. Avisa a las personas que estás grabando.
+
+## Usar dos equipos (sugerido)
+
+```
+ASUS (día a día) ──carpeta sincronizada (OneDrive / Syncthing)──► Legion Go (conectada al cargador)
+                                                                    python -m transcriptor vigilar
+```
+
+Copias los audios a la carpeta sincronizada desde la ASUS. La Legion Go los transcribe y los resultados aparecen de vuelta en la ASUS.
+
+## Opcional: GPU de la Legion Go con whisper.cpp (Vulkan)
+
+`faster-whisper` usa la CPU, y en la Legion Go ya va bien. Si quieres más velocidad usando la Radeon 780M:
+
+1. Compila whisper.cpp con Vulkan (`cmake -B build -DGGML_VULKAN=1 && cmake --build build --config Release`). Necesitas el Vulkan SDK y Visual Studio Build Tools.
+2. Descarga `ggml-large-v3-turbo.bin`.
+3. Instala ffmpeg (`winget install ffmpeg`).
+4. En `config.yaml` pon `motor: whisper.cpp` y las rutas de `whisper_cpp`.
+
+## Pruebas
+
+```powershell
+python tests\test_flujo.py
+python tests\test_voces.py
+```
+
+Las pruebas no usan internet ni modelos: simulan Whisper, pyannote, la API de Claude y Ollama.

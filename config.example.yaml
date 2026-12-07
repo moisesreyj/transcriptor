@@ -1,0 +1,58 @@
+# Copia este archivo como config.yaml y ajusta las rutas.
+
+# Carpeta donde pones (o sincronizas) los audios de la grabadora
+carpeta_entrada: "C:/Grabaciones/entrada"
+# Carpeta donde se guardan transcripciones, resúmenes y mapas
+carpeta_salida: "C:/Grabaciones/salida"
+
+transcripcion:
+  motor: faster-whisper        # faster-whisper (recomendado) | whisper.cpp
+  modelo: large-v3-turbo       # tiny | base | small | medium | large-v3 | large-v3-turbo
+  dispositivo: cpu             # cpu | cuda | auto
+  tipo_computo: int8           # int8 en CPU (rápido y liviano)
+  idioma: es                   # null = detectar automáticamente
+  hilos: 0                     # 0 = usar todos los núcleos
+  vad: true                    # salta silencios (más rápido, menos "alucinaciones")
+
+  # Solo si motor = whisper.cpp (p. ej. para usar la GPU de la Legion Go con Vulkan)
+  whisper_cpp:
+    ejecutable: "C:/whisper.cpp/whisper-cli.exe"
+    modelo: "C:/whisper.cpp/models/ggml-large-v3-turbo.bin"
+
+resumen:
+  activo: true
+  motor: claude                # claude (nube, mejor calidad) | ollama (100 % local)
+  # Instrucciones extra opcionales, p. ej. "Son clases de contabilidad"
+  contexto: ""
+
+  # --- Claude (API de Anthropic) ---
+  modelo: claude-opus-5-5
+  esfuerzo: medium             # low | medium | high
+
+  # --- Ollama (local): instala desde ollama.com y ejecuta: ollama pull qwen3:8b ---
+  ollama:
+    url: http://localhost:11434
+    modelo: qwen3:8b           # alternativas: gemma3:12b (mejor, más lento), llama3.1:8b
+    contexto_tokens: 16384     # más alto = cabe más texto, pero usa más RAM
+    pensar: false              # true = razona antes de responder (mejor, mucho más lento)
+    tiempo_maximo: 1800        # segundos por llamada
+
+# Quién habla: separa las voces y reconoce a las personas que ya etiquetaste.
+# Requiere: pip install -r requirements-voces.txt  (ver README)
+hablantes:
+  activo: false
+  modelo: pyannote/speaker-diarization-community-1
+  token_huggingface: ""        # o la variable de entorno HF_TOKEN
+  dispositivo: cpu             # cpu | cuda
+  # Si sabes cuántas personas hablan, ayuda mucho (deja null si no):
+  num_speakers: null
+  min_speakers: null
+  max_speakers: null
+  # Qué tan parecida debe ser una voz a una persona conocida (0 a 1):
+  umbral_automatico: 0.65      # desde aquí pone el nombre solo
+  umbral_sugerencia: 0.40      # desde aquí te sugiere el nombre y pregunta
+  max_muestras_por_persona: 20
+  biblioteca: ""               # vacío = <carpeta_salida>/.voces.json (huellas de voz, solo en tu PC)
+
+# Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
+espera_archivo_estable: 5

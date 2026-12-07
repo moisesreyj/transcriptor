@@ -1,0 +1,254 @@
+"""Flujo principal: audio → transcripción → (quién habla) → resumen → archivos."""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+from . import hablantes as hb
+from . import resumir as mod_resumir
+from . import salida
+from .resumir import _mmss
+from .transcribir import Transcripcion, crear_motor
+
+log = logging.getLogger("transcriptor")
+
+
+class Procesador:
+    def __init__(self, config: dict, motor=None, cliente_claude=None, diarizador=None, cargar_audio=None):
+        self.config = config
+        self._motor = motor  # se crea al primer uso (cargar el modelo tarda)
+        self._diarizador = diarizador
+        self._cargar_audio = cargar_audio or hb.cargar_audio
+        self.cliente_claude = cliente_claude
+        self.salida = Path(config["carpeta_salida"])
+        self.ruta_estado = self.salida / ".procesados.json"
+
+    @property
+    def con_voces(self) -> bool:
+        return bool(self.config["hablantes"]["activo"])
+
+    @property
+    def motor(self):
+        if self._motor is None:
+            cfg = dict(self.config["transcripcion"], palabras=self.con_voces)
+            log.info("Cargando modelo %s (%s)...", cfg["modelo"], cfg["motor"])
+            self._motor = crear_motor(cfg)
+        return self._motor
+
+    @property
+    def diarizador(self):
+        if self._diarizador is None:
+            self._diarizador = hb.Diarizador(self.config["hablantes"])
+        return self._diarizador
+
+    def biblioteca(self) -> hb.BibliotecaVoces:
+        cfg = self.config["hablantes"]
+        ruta = Path(cfg["biblioteca"]).expanduser() if cfg.get("biblioteca") else self.salida / ".voces.json"
+        return hb.BibliotecaVoces(ruta, cfg["max_muestras_por_persona"])
+
+    # --- estado: evita reprocesar el mismo archivo ---
+    def _estado(self) -> dict:
+        if self.ruta_estado.exists():
+            return json.loads(self.ruta_estado.read_text(encoding="utf-8"))
+        return {}
+
+    def _guardar_estado(self, estado: dict) -> None:
+        self.salida.mkdir(parents=True, exist_ok=True)
+        self.ruta_estado.write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    @staticmethod
+    def _clave(ruta: Path) -> str:
+        st = ruta.stat()
+        return f"{ruta.name}|{st.st_size}|{int(st.st_mtime)}"
+
+    def ya_procesado(self, ruta: Path) -> bool:
+        return self._clave(ruta) in self._estado()
+
+    def carpeta_para(self, ruta: Path) -> Path:
+        fecha = datetime.fromtimestamp(ruta.stat().st_mtime).strftime("%Y-%m-%d_%H%M")
+        return self.salida / f"{fecha}_{ruta.stem}"
+
+    # --- flujo ---
+    def procesar(self, ruta: Path, con_resumen: bool | None = None) -> Path:
+        ruta = Path(ruta)
+        con_resumen = self.config["resumen"]["activo"] if con_resumen is None else con_resumen
+        destino = self.carpeta_para(ruta)
+
+        t = salida.cargar_transcripcion(destino)
+        if t is None:
+            log.info("Transcribiendo %s ...", ruta.name)
+            inicio = time.time()
+            t = self.motor.transcribir(ruta, al_avanzar=_barra)
+            seg = time.time() - inicio
+            print(file=sys.stderr)
+            log.info("Transcrito: %.0f s de audio en %.0f s (x%.1f)", t.duracion, seg, t.duracion / max(seg, 1))
+            salida.guardar_transcripcion(t, destino)
+        else:
+            log.info("Usando transcripción existente de %s", destino.name)
+
+        if self.con_voces and hb.leer_info(destino) is None and t.segmentos:
+            self._separar_voces(ruta, t, destino)
+
+        if con_resumen:
+            self._resumir(t, destino, ruta.name)
+
+        estado = self._estado()
+        estado[self._clave(ruta)] = destino.name
+        self._guardar_estado(estado)
+        log.info("Listo → %s", destino)
+
+        info = hb.leer_info(destino)
+        if info and hb.pendientes(info):
+            log.info(
+                "Hay %d voz(ces) sin nombre. Para etiquetarlas: python -m transcriptor etiquetar \"%s\"",
+                len(hb.pendientes(info)),
+                destino,
+            )
+        return destino
+
+    def _resumir(self, t: Transcripcion, destino: Path, nombre: str) -> None:
+        if not t.segmentos:
+            log.warning("La transcripción está vacía; no hay nada que resumir.")
+            return
+        cfg_r = self.config["resumen"]
+        modelo = cfg_r["ollama"]["modelo"] if cfg_r.get("motor") == "ollama" else cfg_r["modelo"]
+        log.info("Generando resumen y mapa conceptual con %s (%s) ...", modelo, cfg_r.get("motor", "claude"))
+        md = mod_resumir.resumir(t, cfg_r, nombre, self.cliente_claude)
+        salida.guardar_resumen(md, destino)
+
+    def _separar_voces(self, ruta: Path, t: Transcripcion, destino: Path) -> None:
+        cfg = self.config["hablantes"]
+        log.info("Separando voces (quién habla) ...")
+        inicio = time.time()
+        audio = self._cargar_audio(ruta)
+        turnos, huellas_crudas = self.diarizador.diarizar(audio)
+        renombre = hb.asignar(t, turnos)
+        huellas = {renombre[k]: v for k, v in huellas_crudas.items() if k in renombre}
+        log.info("Voces separadas en %.0f s: %d hablante(s)", time.time() - inicio, len(renombre))
+
+        bib = self.biblioteca()
+        ident = bib.identificar(huellas, cfg["umbral_automatico"], cfg["umbral_sugerencia"])
+        info = {"hablantes": {}}
+        for etq in renombre.values():
+            datos = ident.get(etq, {"nombre": None, "similitud": None, "estado": "desconocido"})
+            info["hablantes"][etq] = {**datos, "confirmado": False, "huella": huellas.get(etq)}
+            if datos["estado"] == "automatico":
+                # Reconocida con confianza: también aprende de esta grabación
+                bib.agregar(datos["nombre"], huellas[etq], f"{destino.name}/{etq}")
+            log.info("  %s → %s", etq, _describir(datos))
+        bib.guardar()
+
+        t.hablantes = hb.nombres_a_mostrar(info)
+        hb.escribir_info(destino, info)
+        salida.guardar_transcripcion(t, destino)
+        hb.guardar_muestras(audio, t, destino / "muestras")
+
+    # --- etiquetado ---
+    def carpetas_pendientes(self) -> list[Path]:
+        if not self.salida.exists():
+            return []
+        return [
+            c for c in sorted(self.salida.iterdir())
+            if c.is_dir() and (info := hb.leer_info(c)) and hb.pendientes(info)
+        ]
+
+    def etiquetar(self, carpeta: Path, preguntar=input, mostrar=print, todos=False, con_resumen=None) -> bool:
+        """Pregunta el nombre de cada voz pendiente. Devuelve True si algo cambió."""
+        carpeta = Path(carpeta)
+        info, t = hb.leer_info(carpeta), salida.cargar_transcripcion(carpeta)
+        if not info or t is None:
+            mostrar(f"{carpeta.name}: no tiene voces separadas (¿hablantes.activo está en true?).")
+            return False
+        etiquetas = list(info["hablantes"]) if todos else hb.pendientes(info)
+        if not etiquetas:
+            mostrar(f"{carpeta.name}: no hay voces por etiquetar.")
+            return False
+
+        bib = self.biblioteca()
+        mostrar(f"\n=== {carpeta.name} ===")
+        if bib.personas:
+            mostrar("Personas conocidas: " + ", ".join(sorted(bib.personas)))
+        pistas = _pistas_nombres(carpeta / "resumen.md")
+        if pistas:
+            mostrar("Pistas del resumen:\n" + pistas)
+
+        cambios = False
+        for etq in etiquetas:
+            h = info["hablantes"][etq]
+            mostrar("\n" + _ficha(t, etq, carpeta))
+            actual = h.get("nombre")
+            parecido = f" ({h['similitud']:.0%})" if h.get("similitud") is not None else ""
+            if actual and h.get("confirmado"):
+                mostrar(f"  Etiquetado como: {actual}")
+            elif actual and h.get("estado") == "automatico":
+                mostrar(f"  Reconocido automáticamente: {actual}{parecido}")
+            elif actual:
+                mostrar(f"  ¿Es {actual}?{parecido}")
+            ayuda = f"Enter = {actual}" if actual else "Enter = dejar para después"
+            respuesta = preguntar(f"  Nombre de {etq} [{ayuda}, - = ignorar esta voz]: ").strip()
+
+            if respuesta == "-":
+                h.update(omitido=True, confirmado=False, nombre=None, estado="ignorado")
+                bib.quitar_origen(f"{carpeta.name}/{etq}")
+                cambios = True
+                continue
+            nombre = respuesta or actual
+            if not nombre:
+                continue
+            if nombre != actual or not h.get("confirmado"):
+                cambios = True
+            h.update(nombre=nombre, confirmado=True, estado="confirmado", omitido=False)
+            if h.get("huella"):
+                bib.agregar(nombre, h["huella"], f"{carpeta.name}/{etq}")
+
+        if not cambios:
+            return False
+        bib.guardar()
+        hb.escribir_info(carpeta, info)
+        t.hablantes = hb.nombres_a_mostrar(info)
+        salida.guardar_transcripcion(t, carpeta)
+        mostrar("Nombres guardados. La próxima vez estas voces se reconocerán solas.")
+
+        con_resumen = self.config["resumen"]["activo"] if con_resumen is None else con_resumen
+        if con_resumen:
+            self._resumir(t, carpeta, carpeta.name)
+        return True
+
+
+def _describir(d: dict) -> str:
+    if d["estado"] == "automatico":
+        return f"{d['nombre']} (reconocido, {d['similitud']:.0%})"
+    if d["estado"] == "sugerido":
+        return f"¿{d['nombre']}? ({d['similitud']:.0%}, pendiente de confirmar)"
+    return "voz nueva, pendiente de etiquetar"
+
+
+def _ficha(t: Transcripcion, etq: str, carpeta: Path) -> str:
+    segs = [s for s in t.segmentos if s.hablante == etq]
+    total = sum(s.fin - s.inicio for s in segs)
+    n = len(segs)
+    lineas = [f"{etq}: {n} {'intervención' if n == 1 else 'intervenciones'}, {_mmss(total)} hablando"]
+    for s in sorted(segs, key=lambda s: s.fin - s.inicio, reverse=True)[:3]:
+        texto = s.texto if len(s.texto) <= 110 else s.texto[:107] + "..."
+        lineas.append(f"  [{_mmss(s.inicio)}] {texto}")
+    muestra = carpeta / "muestras" / f"{etq}.wav"
+    if muestra.exists():
+        lineas.append(f"  Escuchar: {muestra}")
+    return "\n".join(lineas)
+
+
+def _pistas_nombres(resumen: Path) -> str:
+    if not resumen.exists():
+        return ""
+    m = re.search(r"^## Posibles nombres\s*\n(.*?)(?=^## |\Z)", resumen.read_text(encoding="utf-8"), re.S | re.M)
+    return m.group(1).strip() if m else ""
+
+
+def _barra(fraccion: float) -> None:
+    llenos = int(fraccion * 30)
+    print(f"\r  [{'#' * llenos}{'.' * (30 - llenos)}] {fraccion:5.1%}", end="", file=sys.stderr, flush=True)

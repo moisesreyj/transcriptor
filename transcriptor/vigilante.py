@@ -1,0 +1,94 @@
+"""Vigila la carpeta de entrada y procesa cada audio nuevo, uno a la vez."""
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+import time
+from pathlib import Path
+
+from watchdog.events import FileSystemEventHandler
+from watchdog.observers import Observer
+
+from .config import EXTENSIONES_AUDIO
+from .proceso import Procesador
+
+log = logging.getLogger("transcriptor")
+
+
+def es_audio(ruta: Path) -> bool:
+    return ruta.suffix.lower() in EXTENSIONES_AUDIO and not ruta.name.startswith(".")
+
+
+def esperar_estable(ruta: Path, segundos: float, intervalo: float = 1.0) -> bool:
+    """Espera a que el archivo deje de crecer (copia desde la grabadora o sincronización)."""
+    ultimo, estable_desde = -1, time.time()
+    while True:
+        try:
+            tam = ruta.stat().st_size
+        except FileNotFoundError:
+            return False
+        if tam != ultimo:
+            ultimo, estable_desde = tam, time.time()
+        elif time.time() - estable_desde >= segundos and tam > 0:
+            return True
+        time.sleep(intervalo)
+
+
+class _Manejador(FileSystemEventHandler):
+    def __init__(self, cola: queue.Queue):
+        self.cola = cola
+
+    def on_created(self, evento):
+        if not evento.is_directory:
+            self.cola.put(Path(evento.src_path))
+
+    def on_moved(self, evento):
+        if not evento.is_directory:
+            self.cola.put(Path(evento.dest_path))
+
+
+def vigilar(procesador: Procesador, config: dict) -> None:
+    entrada: Path = config["carpeta_entrada"]
+    entrada.mkdir(parents=True, exist_ok=True)
+    cola: queue.Queue[Path] = queue.Queue()
+
+    # Lo que ya estaba en la carpeta y no se ha procesado
+    for ruta in sorted(entrada.rglob("*")):
+        if ruta.is_file() and es_audio(ruta) and not procesador.ya_procesado(ruta):
+            cola.put(ruta)
+
+    observador = Observer()
+    observador.schedule(_Manejador(cola), str(entrada), recursive=True)
+    observador.start()
+    log.info("Vigilando %s  (Ctrl+C para salir)", entrada)
+
+    en_cola: set[Path] = set()
+
+    def trabajador():
+        while True:
+            ruta = cola.get()
+            try:
+                if ruta in en_cola or not es_audio(ruta):
+                    continue
+                en_cola.add(ruta)
+                if not esperar_estable(ruta, config["espera_archivo_estable"]):
+                    continue
+                if procesador.ya_procesado(ruta):
+                    continue
+                procesador.procesar(ruta)
+            except Exception:
+                log.exception("Error procesando %s", ruta)
+            finally:
+                en_cola.discard(ruta)
+                cola.task_done()
+
+    threading.Thread(target=trabajador, daemon=True).start()
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        log.info("Deteniendo...")
+    finally:
+        observador.stop()
+        observador.join()

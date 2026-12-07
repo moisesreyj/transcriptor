@@ -1,0 +1,72 @@
+"""Carga de configuración desde YAML con valores por defecto."""
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+EXTENSIONES_AUDIO = {".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac", ".wma", ".aac", ".mp4"}
+
+POR_DEFECTO: dict[str, Any] = {
+    "carpeta_entrada": "entrada",
+    "carpeta_salida": "salida",
+    "transcripcion": {
+        "motor": "faster-whisper",
+        "modelo": "large-v3-turbo",
+        "dispositivo": "cpu",
+        "tipo_computo": "int8",
+        "idioma": "es",
+        "hilos": 0,
+        "vad": True,
+        "whisper_cpp": {"ejecutable": "whisper-cli", "modelo": ""},
+    },
+    "resumen": {
+        "activo": True,
+        "motor": "claude",
+        "modelo": "claude-opus-5-5",
+        "esfuerzo": "medium",
+        "contexto": "",
+        "ollama": {
+            "url": "http://localhost:11434",
+            "modelo": "qwen3:8b",
+            "contexto_tokens": 16384,
+            "pensar": False,
+            "tiempo_maximo": 1800,
+        },
+    },
+    "hablantes": {
+        "activo": False,
+        "modelo": "pyannote/speaker-diarization-community-1",
+        "token_huggingface": "",
+        "dispositivo": "cpu",
+        "num_speakers": None,
+        "min_speakers": None,
+        "max_speakers": None,
+        "umbral_automatico": 0.65,
+        "umbral_sugerencia": 0.40,
+        "max_muestras_por_persona": 20,
+        "biblioteca": "",
+    },
+    "espera_archivo_estable": 5,
+}
+
+
+def _mezclar(base: dict, extra: dict) -> dict:
+    for clave, valor in extra.items():
+        if isinstance(valor, dict) and isinstance(base.get(clave), dict):
+            _mezclar(base[clave], valor)
+        else:
+            base[clave] = valor
+    return base
+
+
+def cargar(ruta: str | Path | None) -> dict[str, Any]:
+    config = copy.deepcopy(POR_DEFECTO)
+    if ruta and Path(ruta).exists():
+        with open(ruta, encoding="utf-8") as f:
+            _mezclar(config, yaml.safe_load(f) or {})
+    config["carpeta_entrada"] = Path(config["carpeta_entrada"]).expanduser()
+    config["carpeta_salida"] = Path(config["carpeta_salida"]).expanduser()
+    return config

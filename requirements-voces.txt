@@ -1,0 +1,2 @@
+# Opcional: separar y reconocer voces (descarga PyTorch, ~1-2 GB)
+pyannote.audio>=4.0
