@@ -49,6 +49,14 @@ POR_DEFECTO: dict[str, Any] = {
         "max_muestras_por_persona": 20,
         "biblioteca": "",
     },
+    "grabadora": {
+        "activo": True,
+        "nombres": ["IC RECORDER"],
+        "carpeta": "REC_FILE",
+        "subcarpeta": "grabadora",
+        "borrar_tras_copiar": False,
+        "intervalo": 5,
+    },
     "espera_archivo_estable": 5,
 }
 

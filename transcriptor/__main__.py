@@ -5,6 +5,8 @@
     python -m transcriptor --modelo small procesar reunion.mp3        # probar rápido
     python -m transcriptor --resumen-local procesar confidencial.mp3  # todo en tu PC (Ollama)
     python -m transcriptor --voces procesar reunion.mp3               # separar y reconocer voces
+    python -m transcriptor importar                     # copiar y procesar lo nuevo de la grabadora conectada
+    python -m transcriptor importar --unidades          # ver las unidades conectadas y su etiqueta
     python -m transcriptor etiquetar                    # poner nombre a las voces pendientes
     python -m transcriptor voces                        # ver personas guardadas
     python -m transcriptor voces --borrar "Juan"        # borrar la huella de voz de alguien
@@ -31,7 +33,12 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("archivos", nargs="+", type=Path)
     pr.add_argument("--sin-resumen", action="store_true", help="solo transcribir")
 
-    sub.add_parser("vigilar", help="vigila la carpeta de entrada")
+    sub.add_parser("vigilar", help="vigila la carpeta de entrada y la conexión de la grabadora")
+
+    im = sub.add_parser("importar", help="copia los audios nuevos de la grabadora conectada y los procesa")
+    im.add_argument("origen", nargs="?", type=Path, help="carpeta de donde copiar (por defecto: detecta la grabadora)")
+    im.add_argument("--solo-copiar", action="store_true", help="copiar sin transcribir")
+    im.add_argument("--unidades", action="store_true", help="solo mostrar las unidades conectadas y su etiqueta")
 
     et = sub.add_parser("etiquetar", help="pon nombre a las voces (sin carpetas: todas las pendientes)")
     et.add_argument("carpetas", nargs="*", type=Path)
@@ -66,6 +73,43 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 procesador.procesar(archivo, con_resumen=False if args.sin_resumen else None)
             except Exception as e:  # sigue con los demás archivos
+                logging.error("Falló %s: %s", archivo.name, e)
+                errores += 1
+        return 1 if errores else 0
+
+    if args.comando == "importar":
+        from . import grabadora
+
+        if args.unidades:
+            importador = grabadora.Importador(cfg)
+            for raiz, etq, disp in grabadora.unidades():
+                marca = "  <-- GRABADORA" if importador.es_grabadora(etq, disp) else ""
+                print(f"{raiz}  etiqueta: {etq or '(ninguna)'}  dispositivo: {disp or '?'}{marca}")
+            return 0
+        importador = grabadora.Importador(cfg, ya_procesado=procesador.ya_procesado)
+        if args.origen:
+            if not args.origen.is_dir():
+                logging.error("No existe la carpeta: %s", args.origen)
+                return 1
+            origenes, filtrar = [args.origen], False
+        else:
+            origenes, filtrar = importador.buscar(), True
+            if not origenes:
+                print("No encontré la grabadora. Conéctala y revisa con: python -m transcriptor importar --unidades")
+                return 1
+        nuevos = []
+        for origen in origenes:
+            nuevos += importador.importar(origen, filtrar=filtrar)
+        print(f"{len(nuevos)} audio(s) nuevo(s) copiado(s) a {importador.entrada}.")
+        if args.solo_copiar:
+            return 0
+        errores = 0
+        for archivo in nuevos:
+            if procesador.ya_procesado(archivo):
+                continue
+            try:
+                procesador.procesar(archivo)
+            except Exception as e:
                 logging.error("Falló %s: %s", archivo.name, e)
                 errores += 1
         return 1 if errores else 0

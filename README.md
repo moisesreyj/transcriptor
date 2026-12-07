@@ -62,6 +62,32 @@ python -m transcriptor --resumen-local procesar confidencial.mp3
 - Los archivos que ya se procesaron se registran en `salida/.procesados.json` y no se repiten.
 - En `resumen.contexto` puedes dar pistas, por ejemplo: `"Son clases de derecho laboral"`. Así mejoran los resúmenes y la corrección de términos técnicos.
 
+## Importar desde la grabadora (Sony ICD-PX470)
+
+Con `python -m transcriptor vigilar` corriendo, **conecta la grabadora al PC** (por su conector USB). La app la reconoce, copia solo las grabaciones nuevas a `entrada\grabadora\` y las transcribe y resume. Cuando veas *"Ya puedes desconectar la grabadora"*, la puedes quitar.
+
+- Solo copia lo que está en la carpeta `REC_FILE` (tus grabaciones), no la música.
+- Conserva la fecha de la grabación, así que la carpeta de salida queda con la fecha real.
+- Lo que ya copió no lo vuelve a copiar (`salida\.importados.json`). Si se desconecta a mitad de la copia, lo que faltó se copia la próxima vez.
+- Por defecto **no borra nada** de la grabadora. Si quieres que la vacíe sola, pon `grabadora.borrar_tras_copiar: true`: solo borra lo que copió y verificó byte a byte.
+
+```powershell
+python -m transcriptor importar                 # una sola vez, sin dejar "vigilar" corriendo
+python -m transcriptor importar --solo-copiar   # copiar sin transcribir
+python -m transcriptor importar "D:\Audios"     # copiar y procesar los audios nuevos de otra carpeta
+python -m transcriptor importar --unidades      # ver las unidades conectadas y su etiqueta
+```
+
+La reconoce por el nombre del dispositivo USB (`SONY IC RECORDER`), así que funciona aunque Windows le asigne otra letra. Copia tanto de la memoria interna (`REC_FILE`) como de la microSD (`PRIVATE\SONY\REC_FILE`). Si no la reconoce, conéctala, ejecuta `importar --unidades` y pon en `grabadora.nombres` de `config.yaml` el dispositivo o la etiqueta que aparezca.
+
+## Grabar desde el celular (Android)
+
+Para cuando no tienes la grabadora a mano, no hace falta una app propia:
+
+1. Instala una app de grabación que guarde en una carpeta del teléfono (p. ej. la grabadora del sistema o *Easy Voice Recorder*). Usa M4A/AAC o MP3; con 64–128 kbps es suficiente para Whisper.
+2. Instala **Syncthing** en el celular y en el PC, y sincroniza la carpeta de grabaciones del celular con una subcarpeta de `carpeta_entrada` (p. ej. `entrada\celular`). En el celular, ponla como *"Solo enviar"*.
+3. Con `vigilar` corriendo, cada grabación que termines llega al PC y se procesa sola.
+
 ## Resumen 100 % local con Ollama
 
 1. Instala Ollama desde https://ollama.com (en Windows queda corriendo en segundo plano).
@@ -143,6 +169,7 @@ Copias los audios a la carpeta sincronizada desde la ASUS. La Legion Go los tran
 ```powershell
 python tests\test_flujo.py
 python tests\test_voces.py
+python tests\test_grabadora.py
 ```
 
 Las pruebas no usan internet ni modelos: simulan Whisper, pyannote, la API de Claude y Ollama.

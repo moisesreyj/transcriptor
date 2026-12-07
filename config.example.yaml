@@ -54,5 +54,17 @@ hablantes:
   max_muestras_por_persona: 20
   biblioteca: ""               # vacío = <carpeta_salida>/.voces.json (huellas de voz, solo en tu PC)
 
+# Grabadora USB (Sony ICD-PX470): al conectarla al PC con "vigilar" corriendo,
+# copia sus grabaciones nuevas a <carpeta_entrada>/<subcarpeta> y se procesan solas.
+grabadora:
+  activo: true
+  # Cómo reconocerla: nombre del dispositivo USB ("SONY IC RECORDER") o etiqueta de la unidad.
+  # Míralo con: python -m transcriptor importar --unidades. Cubre memoria interna y microSD.
+  nombres: ["IC RECORDER"]
+  carpeta: REC_FILE            # solo copia lo que esté dentro de esta carpeta (no la música); "" = toda la unidad
+  subcarpeta: grabadora
+  borrar_tras_copiar: false    # true = libera espacio borrando de la grabadora lo ya copiado y verificado
+  intervalo: 5                 # cada cuántos segundos revisa si la conectaste
+
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
 espera_archivo_estable: 5
