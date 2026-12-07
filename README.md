@@ -5,6 +5,7 @@ Convierte las grabaciones de tu grabadora en:
 - `transcripcion.txt` / `.srt` / `.json`: el texto completo con marcas de tiempo
 - `resumen.md`: título, resumen, puntos clave, decisiones, tareas y preguntas abiertas
 - `mapa.html`: mapa conceptual (ábrelo en el navegador; también se ve dentro de `resumen.md` en Obsidian)
+- Opcional: una nota en tu **segundo cerebro** de Obsidian, enlazada a personas y temas
 
 La transcripción se hace **en tu PC** (gratis y privada) con Whisper. El resumen y el mapa conceptual los hace:
 
@@ -88,6 +89,35 @@ Para cuando no tienes la grabadora a mano, no hace falta una app propia:
 2. Instala **Syncthing** en el celular y en el PC, y sincroniza la carpeta de grabaciones del celular con una subcarpeta de `carpeta_entrada` (p. ej. `entrada\celular`). En el celular, ponla como *"Solo enviar"*.
 3. Con `vigilar` corriendo, cada grabación que termines llega al PC y se procesa sola.
 
+## Segundo cerebro en Obsidian
+
+Cada grabación se vuelve una **nota de Obsidian** enlazada a las **personas** y los **temas** de los que habla. Con el tiempo, las notas se conectan solas: abres la ficha de una persona o un tema y ves todas las grabaciones relacionadas.
+
+```
+Segundo cerebro/
+├─ Grabaciones/2026-12-06 1151 Primera prueba de grabación de voz.md
+├─ Personas/Moisés Rey.md
+└─ Temas/Derecho laboral.md
+```
+
+1. Instala Obsidian desde https://obsidian.md.
+2. En `config.yaml` pon `obsidian.activo: true` y la ruta de `obsidian.boveda`.
+3. En Obsidian: *Abrir carpeta como bóveda* y elige esa carpeta.
+
+Cada nota tiene:
+
+- **Propiedades**: fecha, duración, personas y temas (como enlaces) y la ruta de los archivos.
+- El resumen, los puntos clave, las tareas y el mapa conceptual (Obsidian dibuja el diagrama Mermaid). La primera mención de cada persona y tema queda enlazada.
+- La transcripción completa en un bloque plegable, para que también se pueda buscar.
+- Una sección **`## Mis notas`** al final. Lo que escribas ahí **se conserva** si el resumen se regenera (por ejemplo, al etiquetar voces). El resto de la nota se reescribe.
+
+Claude propone las personas y los temas de cada grabación. La app le pasa los temas y las personas que ya existen en la bóveda para que **reutilice los mismos nombres** y no aparezcan "Presupuesto" y "Presupuestos" como temas distintos. Las fichas de `Personas/` y `Temas/` se crean una sola vez y luego son tuyas: nunca se sobrescriben. Puedes renombrarlas o fusionarlas en Obsidian, que actualiza los enlaces solo.
+
+```powershell
+python -m transcriptor obsidian              # pasar a la bóveda lo que ya estaba procesado
+python -m transcriptor obsidian --resumir    # además, regenerar los resúmenes para sacar personas y temas
+```
+
 ## Resumen 100 % local con Ollama
 
 1. Instala Ollama desde https://ollama.com (en Windows queda corriendo en segundo plano).
@@ -170,6 +200,7 @@ Copias los audios a la carpeta sincronizada desde la ASUS. La Legion Go los tran
 python tests\test_flujo.py
 python tests\test_voces.py
 python tests\test_grabadora.py
+python tests\test_obsidian.py
 ```
 
 Las pruebas no usan internet ni modelos: simulan Whisper, pyannote, la API de Claude y Ollama.
