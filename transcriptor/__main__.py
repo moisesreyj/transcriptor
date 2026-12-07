@@ -11,6 +11,7 @@
     python -m transcriptor obsidian                     # pasar lo ya procesado a la bóveda de Obsidian
     python -m transcriptor voces                        # ver personas guardadas
     python -m transcriptor voces --borrar "Juan"        # borrar la huella de voz de alguien
+    python -m transcriptor voces --unir "JUAN" "Juan Pérez"   # misma persona con dos nombres
 """
 from __future__ import annotations
 
@@ -48,8 +49,10 @@ def main(argv: list[str] | None = None) -> int:
     et.add_argument("--todos", action="store_true", help="revisar también las reconocidas automáticamente")
     et.add_argument("--sin-resumen", action="store_true", help="no regenerar el resumen con los nombres")
 
-    vo = sub.add_parser("voces", help="lista o borra personas de la biblioteca de voces")
+    vo = sub.add_parser("voces", help="lista, une o borra personas de la biblioteca de voces")
     vo.add_argument("--borrar", metavar="NOMBRE")
+    vo.add_argument("--unir", nargs=2, metavar=("VIEJO", "NUEVO"),
+                    help="une dos nombres de la misma persona y actualiza sus grabaciones")
 
     ob = sub.add_parser("obsidian", help="pasa a la bóveda de Obsidian las grabaciones ya procesadas")
     ob.add_argument("carpetas", nargs="*", type=Path, help="carpetas de salida (por defecto: todas)")
@@ -166,6 +169,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.comando == "voces":
         bib = procesador.biblioteca()
+        if args.unir:
+            viejo, nuevo = args.unir
+            if viejo not in bib.personas and not procesador.carpetas_con_persona(viejo):
+                print(f"No hay nadie llamado {viejo!r}.")
+                return 1
+            carpetas = procesador.unir_personas(viejo, nuevo)
+            print(f"{viejo} quedó unido a {nuevo}. Grabaciones actualizadas: {len(carpetas)}.")
+            return 0
         if args.borrar:
             if bib.borrar(args.borrar):
                 bib.guardar()

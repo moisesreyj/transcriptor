@@ -134,6 +134,7 @@ class Procesador:
 
         info = hb.leer_info(destino)
         if info and hb.pendientes(info):
+            self.nota_de_voces()
             log.info(
                 "Hay %d voz(ces) sin nombre. Para etiquetarlas: python -m transcriptor etiquetar \"%s\"",
                 len(hb.pendientes(info)),
@@ -212,8 +213,13 @@ class Procesador:
             if c.is_dir() and (info := hb.leer_info(c)) and hb.pendientes(info)
         ]
 
-    def etiquetar(self, carpeta: Path, preguntar=input, mostrar=print, todos=False, con_resumen=None) -> bool:
-        """Pregunta el nombre de cada voz pendiente. Devuelve True si algo cambió."""
+    def etiquetar(self, carpeta: Path, preguntar=input, mostrar=print, todos=False, con_resumen=None,
+                  respuestas: dict[str, str] | None = None) -> bool:
+        """Pregunta el nombre de cada voz pendiente. Devuelve True si algo cambió.
+
+        Con `respuestas` ({HABLANTE_N: nombre, "" = aceptar la sugerencia, "-" = ignorar}) no pregunta:
+        así se aplican los nombres escritos en Obsidian.
+        """
         carpeta = Path(carpeta)
         info, t = hb.leer_info(carpeta), salida.cargar_transcripcion(carpeta)
         if not info or t is None:
@@ -234,6 +240,8 @@ class Procesador:
 
         cambios = False
         for etq in etiquetas:
+            if respuestas is not None and etq not in respuestas:
+                continue
             h = info["hablantes"][etq]
             mostrar("\n" + _ficha(t, etq, carpeta))
             actual = h.get("nombre")
@@ -245,7 +253,10 @@ class Procesador:
             elif actual:
                 mostrar(f"  ¿Es {actual}?{parecido}")
             ayuda = f"Enter = {actual}" if actual else "Enter = dejar para después"
-            respuesta = preguntar(f"  Nombre de {etq} [{ayuda}, - = ignorar esta voz]: ").strip()
+            if respuestas is not None:
+                respuesta = respuestas[etq].strip()
+            else:
+                respuesta = preguntar(f"  Nombre de {etq} [{ayuda}, - = ignorar esta voz]: ").strip()
 
             if respuesta == "-":
                 h.update(omitido=True, confirmado=False, nombre=None, estado="ignorado")
@@ -272,7 +283,58 @@ class Procesador:
         con_resumen = self.config["resumen"]["activo"] if con_resumen is None else con_resumen
         if con_resumen:
             self._resumir(t, carpeta, carpeta.name)
+        self.nota_de_voces()
         return True
+
+    def carpetas_con_persona(self, nombre: str) -> list[Path]:
+        if not self.salida.exists():
+            return []
+        return [
+            c for c in sorted(self.salida.iterdir())
+            if c.is_dir() and (info := hb.leer_info(c))
+            and any(h.get("nombre") == nombre for h in info["hablantes"].values())
+        ]
+
+    def unir_personas(self, viejo: str, nuevo: str, con_resumen: bool | None = None) -> list[Path]:
+        """Une dos nombres de la misma persona: huellas de voz, grabaciones, resúmenes y notas."""
+        bib = self.biblioteca()
+        if viejo in bib.personas:
+            muestras = bib.personas.setdefault(nuevo, []) if viejo != nuevo else []
+            muestras.extend(bib.personas.pop(viejo))
+            del muestras[: -bib.max_muestras]
+            bib.guardar()
+        con_resumen = self.config["resumen"]["activo"] if con_resumen is None else con_resumen
+        carpetas = self.carpetas_con_persona(viejo)
+        for carpeta in carpetas:
+            info = hb.leer_info(carpeta)
+            for h in info["hablantes"].values():
+                if h.get("nombre") == viejo:
+                    h["nombre"] = nuevo
+            hb.escribir_info(carpeta, info)
+            t = salida.cargar_transcripcion(carpeta)
+            if t is None:
+                continue
+            t.hablantes = hb.nombres_a_mostrar(info)
+            salida.guardar_transcripcion(t, carpeta)
+            if con_resumen:
+                self._resumir(t, carpeta, carpeta.name)
+            else:
+                self.a_obsidian(carpeta, t=t)
+        bov = self.boveda()
+        if bov:
+            bov.quitar_ficha_sin_tocar(bov.personas, viejo, "persona")
+        self.nota_de_voces()
+        return carpetas
+
+    def nota_de_voces(self, aplicar: bool = False) -> None:
+        """Nota "Voces por nombrar" de Obsidian. Con `aplicar`, antes usa los nombres escritos en ella."""
+        from .voces_obsidian import VocesObsidian
+
+        try:
+            v = VocesObsidian(self)
+            v.sincronizar() if aplicar else v.escribir()
+        except Exception:
+            log.exception("No se pudo actualizar la nota de voces de Obsidian")
 
 
 def _describir(d: dict) -> str:

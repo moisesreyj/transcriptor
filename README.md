@@ -193,6 +193,10 @@ python -m transcriptor voces --borrar "Juan"   # borrar la huella de voz de algu
 
 Al etiquetar: **Enter** acepta la sugerencia (o lo deja para después), **`-`** ignora esa voz (ruido, TV, alguien que no importa).
 
+### Poner nombres desde Obsidian (también desde el celular)
+
+Si la bóveda de Obsidian está activa, la nota **`Voces por nombrar.md`** lista cada voz sin nombre con un audio corto para escucharla, lo que dijo y una línea `Nombre:`. Escribe ahí el nombre, **`sí`** para aceptar la sugerencia o **`-`** para ignorar la voz. Mientras `vigilar` esté corriendo, en menos de un minuto se aplica igual que con `etiquetar`: se guarda la huella de voz, se regeneran la transcripción y el resumen, y la voz sale de la lista. Si escribes un nombre que ya existe sin tildes o con otras mayúsculas ("moises rey"), se usa el nombre que ya existe. Los audios están en `Voces/` y se borran cuando la voz ya tiene nombre.
+
 ### Consejos
 
 - Si sabes cuántas personas hablan, pon `num_speakers`. Es lo que más mejora la separación.
