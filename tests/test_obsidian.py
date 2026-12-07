@@ -194,6 +194,12 @@ class PruebasObsidian(unittest.TestCase):
         _, texto = self.nota()
         self.assertIn("[[Ana]] explicó", texto)
 
+    def test_reescribir_conserva_origen(self):
+        p, destino, _ = self.procesar()
+        self.assertIn('origen: "clase.mp3"', self.nota()[1])
+        p.a_obsidian(destino)  # p. ej. desde el comando "obsidian", que no sabe el nombre del audio
+        self.assertIn('origen: "clase.mp3"', self.nota()[1])
+
 
 if __name__ == "__main__":
     unittest.main()

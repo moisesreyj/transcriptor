@@ -164,19 +164,46 @@ class PruebasFlujo(unittest.TestCase):
 
         self.cfg["espera_archivo_estable"] = 1
         p = Procesador(self.cfg, motor=MotorFalso(), cliente_claude=self.cliente)
+        # Papelera de la app del celular, sincronizada por Syncthing: no se procesa
+        papelera = self.cfg["carpeta_entrada"] / "celular" / ".trash"
+        papelera.mkdir(parents=True)
+        (papelera / "borrada.m4a").write_bytes(b"x" * 100)
         hilo = threading.Thread(target=vigilante.vigilar, args=(p, self.cfg), daemon=True)
         hilo.start()
         time.sleep(1)
         nuevo = self.cfg["carpeta_entrada"] / "clase.m4a"
         nuevo.write_bytes(b"x" * 100)
         (self.cfg["carpeta_entrada"] / "notas.txt").write_text("no es audio")
+        (papelera / "otra.m4a").write_bytes(b"x" * 100)
 
         limite = time.time() + 15
         while time.time() < limite and not (p.ya_procesado(nuevo) and p.ya_procesado(self.audio)):
             time.sleep(0.5)
         self.assertTrue(p.ya_procesado(self.audio))  # el que ya estaba
         self.assertTrue(p.ya_procesado(nuevo))  # el que llegó después
+        time.sleep(1.5)  # margen por si la papelera se procesara (no debe)
         self.assertEqual(MotorFalso.llamadas, 2)
+
+    def test_carpeta_con_nombre_del_celular(self):
+        # Grabadora de Samsung: espacio no separable y punto final antes de la extensión
+        audio = self.cfg["carpeta_entrada"] / "lunes, 1 h 09 min a. m..m4a"
+        audio.write_bytes(b"x")
+        destino = Procesador(self.cfg).carpeta_para(audio)
+        self.assertTrue(destino.name.endswith("_lunes, 1 h 09 min a. m"), destino.name)
+        p = Procesador(self.cfg, motor=MotorFalso(), cliente_claude=self.cliente)
+        self.assertEqual(p.procesar(audio).name, destino.name)
+        self.assertTrue((destino / "resumen.md").exists())
+
+    def test_es_audio_ignora_ocultos(self):
+        from transcriptor.vigilante import es_audio
+
+        base = Path("C:/entrada")
+        self.assertTrue(es_audio(base / "celular" / "nota.M4A", base))
+        self.assertFalse(es_audio(base / "celular" / ".trash" / "nota.m4a", base))
+        self.assertFalse(es_audio(base / ".stversions" / "nota.m4a", base))
+        self.assertFalse(es_audio(base / ".nota.m4a.parcial", base))
+        self.assertFalse(es_audio(base / "notas.txt", base))
+        self.assertTrue(es_audio(Path("C:/.oculta/entrada/nota.mp3"), Path("C:/.oculta/entrada")))
 
     def test_extraer_mermaid(self):
         self.assertTrue(salida.extraer_mermaid(RESUMEN_MD).startswith("mindmap"))
