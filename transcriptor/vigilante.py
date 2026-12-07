@@ -17,6 +17,8 @@ from .proceso import Procesador
 
 log = logging.getLogger("transcriptor")
 
+REINTENTO = 30 * 60  # segundos antes de reintentar un audio que falló
+
 
 def es_audio(ruta: Path, base: Path | None = None) -> bool:
     """Audio a procesar: ni archivos ni carpetas ocultas (".trash" de la app del celular, ".stfolder" de Syncthing)."""
@@ -42,19 +44,6 @@ def esperar_estable(ruta: Path, segundos: float, intervalo: float = 1.0) -> bool
         elif time.time() - estable_desde >= segundos and tam > 0:
             return True
         time.sleep(intervalo)
-
-
-class _Manejador(FileSystemEventHandler):
-    def __init__(self, cola: queue.Queue):
-        self.cola = cola
-
-    def on_created(self, evento):
-        if not evento.is_directory:
-            self.cola.put(Path(evento.src_path))
-
-    def on_moved(self, evento):
-        if not evento.is_directory:
-            self.cola.put(Path(evento.dest_path))
 
 
 def bloquear_instancia(ruta: Path):
@@ -86,35 +75,65 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
     entrada: Path = config["carpeta_entrada"]
     entrada.mkdir(parents=True, exist_ok=True)
     cola: queue.Queue[Path] = queue.Queue()
+    pendientes: set[Path] = set()  # en la cola o procesándose
+    fallidos: dict[Path, float] = {}  # para no reintentar cada minuto lo que falla
+    candado_cola = threading.Lock()
 
-    # Lo que ya estaba en la carpeta y no se ha procesado
-    for ruta in sorted(entrada.rglob("*")):
-        if ruta.is_file() and es_audio(ruta, entrada) and not procesador.ya_procesado(ruta):
-            cola.put(ruta)
+    def encolar(ruta: Path) -> None:
+        with candado_cola:
+            if ruta not in pendientes:
+                pendientes.add(ruta)
+                cola.put(ruta)
 
-    observador = Observer()
-    observador.schedule(_Manejador(cola), str(entrada), recursive=True)
-    observador.start()
+    def revisar() -> None:
+        """Encola lo que haya en la carpeta sin procesar: al empezar y cada cierto tiempo, por si
+        el observador de archivos se pierde algún aviso (pasa con Syncthing y en segundo plano)."""
+        ahora = time.time()
+        try:
+            for ruta in sorted(entrada.rglob("*")):
+                if (ruta.is_file() and es_audio(ruta, entrada) and ahora - fallidos.get(ruta, 0) > REINTENTO
+                        and not procesador.ya_procesado(ruta)):
+                    encolar(ruta)
+        except OSError:
+            log.exception("No se pudo revisar %s", entrada)
+
+    class _Avisos(FileSystemEventHandler):
+        def on_created(self, evento):
+            if not evento.is_directory:
+                encolar(Path(evento.src_path))
+
+        def on_moved(self, evento):
+            if not evento.is_directory:
+                encolar(Path(evento.dest_path))
+
+    def nuevo_observador() -> Observer:
+        obs = Observer()
+        obs.schedule(_Avisos(), str(entrada), recursive=True)
+        obs.start()
+        return obs
+
+    revisar()
+    observador = nuevo_observador()
     log.info("Vigilando %s  (Ctrl+C para salir)", entrada)
-
-    en_cola: set[Path] = set()
 
     def trabajador():
         while True:
             ruta = cola.get()
             try:
-                if ruta in en_cola or not es_audio(ruta, entrada):
+                if not es_audio(ruta, entrada):
                     continue
-                en_cola.add(ruta)
                 if not esperar_estable(ruta, config["espera_archivo_estable"]):
                     continue
                 if procesador.ya_procesado(ruta):
                     continue
                 procesador.procesar(ruta)
+                fallidos.pop(ruta, None)
             except Exception:
-                log.exception("Error procesando %s", ruta)
+                fallidos[ruta] = time.time()
+                log.exception("Error procesando %s (se reintentará en %d min)", ruta, REINTENTO // 60)
             finally:
-                en_cola.discard(ruta)
+                with candado_cola:
+                    pendientes.discard(ruta)
                 cola.task_done()
 
     threading.Thread(target=trabajador, daemon=True).start()
@@ -129,9 +148,16 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
         ).start()
         log.info("Esperando la grabadora (%s). Conéctala y sus audios nuevos se procesan solos.",
                  ", ".join(cfg_g["nombres"]))
+    cada = config.get("revision_periodica", 60)
+    ultima = time.time()
     try:
         while not detener.wait(1):
-            pass
+            if not observador.is_alive():
+                log.warning("El observador de archivos se detuvo; se reinicia.")
+                observador = nuevo_observador()
+            if time.time() - ultima >= cada:
+                ultima = time.time()
+                revisar()
     except KeyboardInterrupt:
         log.info("Deteniendo...")
     finally:

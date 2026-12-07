@@ -78,3 +78,6 @@ obsidian:
 
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
 espera_archivo_estable: 5
+
+# Cada cuántos segundos "vigilar" revisa la carpeta por si se perdió algún aviso de archivo nuevo
+revision_periodica: 60

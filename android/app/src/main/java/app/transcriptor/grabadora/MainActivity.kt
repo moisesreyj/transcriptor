@@ -1,0 +1,145 @@
+package app.transcriptor.grabadora
+
+import android.app.Activity
+import android.content.Intent
+import android.hardware.usb.UsbManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.DocumentsContract
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlin.concurrent.thread
+
+/**
+ * Al conectar la Sony por OTG, Android abre esta pantalla: espera a que la memoria se monte,
+ * copia las grabaciones nuevas a la carpeta que Syncthing envía al PC y avisa cuándo desconectar.
+ */
+class MainActivity : Activity() {
+    private lateinit var importador: Importador
+    private lateinit var estado: TextView
+    private lateinit var resumen: TextView
+    @Volatile private var ocupado = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        importador = Importador(this)
+
+        val m = (16 * resources.displayMetrics.density).toInt()
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(m, m * 2, m, m) }
+        estado = TextView(this).apply { textSize = 22f; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, 0, 0, m) }
+        resumen = TextView(this).apply { textSize = 15f; setPadding(0, 0, 0, m) }
+        col.addView(estado); col.addView(resumen)
+        fun boton(texto: String, accion: () -> Unit) = col.addView(Button(this).apply { text = texto; setOnClickListener { accion() } })
+        boton("Importar ahora") { importar(esperarMontaje = false) }
+        boton("Agregar grabadora (elige su carpeta REC_FILE)") { elegirCarpeta(PEDIR_ORIGEN) }
+        boton("Elegir carpeta de destino (la que envía Syncthing)") { elegirCarpeta(PEDIR_DESTINO) }
+        boton("Olvidar grabadoras guardadas") { importador.origenes = emptySet(); actualizar("Grabadoras olvidadas.") }
+        setContentView(ScrollView(this).apply { addView(col) })
+
+        actualizar(null)
+        manejar(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        manejar(intent)
+    }
+
+    private fun manejar(intent: Intent?) {
+        if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) importar(esperarMontaje = true)
+    }
+
+    private fun elegirCarpeta(codigo: Int) {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        ), codigo)
+    }
+
+    @Deprecated("API de Activity sin AndroidX")
+    override fun onActivityResult(codigo: Int, resultado: Int, datos: Intent?) {
+        super.onActivityResult(codigo, resultado, datos)
+        val uri: Uri = datos?.data ?: return
+        if (resultado != RESULT_OK) return
+        // El destino tiene que estar en el celular, no en la grabadora (y al revés)
+        val otros = if (codigo == PEDIR_DESTINO) importador.origenes else setOfNotNull(importador.destino)
+        if (otros.any { volumen(Uri.parse(it)) == volumen(uri) }) {
+            actualizar(
+                if (codigo == PEDIR_DESTINO) "⚠️ Esa carpeta está en la grabadora. Elige una carpeta del celular que Syncthing envíe al PC."
+                else "⚠️ Esa carpeta está en el mismo lugar que el destino. Elige la carpeta REC_FILE de la grabadora."
+            )
+            return
+        }
+        val permisos = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            (if (codigo == PEDIR_DESTINO) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+        contentResolver.takePersistableUriPermission(uri, permisos)
+        if (codigo == PEDIR_DESTINO) {
+            importador.destino = uri.toString()
+            actualizar("Destino guardado.")
+        } else {
+            importador.origenes = importador.origenes + uri.toString()
+            val n = runCatching { importador.audios(uri.toString()).size }.getOrDefault(0)
+            actualizar("Grabadora guardada: $n grabación(es) en REC_FILE.")
+        }
+    }
+
+    private fun importar(esperarMontaje: Boolean) {
+        if (ocupado) return
+        if (importador.origenes.isEmpty() || importador.destino == null) {
+            actualizar("Primero agrega la grabadora y elige la carpeta de destino.")
+            return
+        }
+        ocupado = true
+        estado.text = "Buscando la grabadora..."
+        thread {
+            // Al conectarla, Android tarda unos segundos en montar su memoria
+            if (esperarMontaje) {
+                val limite = System.currentTimeMillis() + 40_000
+                while (System.currentTimeMillis() < limite && importador.origenes.none { importador.disponible(it) }) {
+                    Thread.sleep(1000)
+                }
+            }
+            val r = try {
+                importador.importar { msg -> runOnUiThread { estado.text = msg } }
+            } catch (e: Exception) {
+                Importador.Resultado(emptyList(), 0, e.message ?: e.toString(), 0)
+            }
+            runOnUiThread {
+                ocupado = false
+                val texto = when {
+                    r.error != null -> "⚠️ ${r.error}"
+                    r.sinConectar == importador.origenes.size -> "No encuentro la grabadora. ¿Está conectada?"
+                    r.copiados.isEmpty() -> "No hay grabaciones nuevas.\nYa puedes desconectar la grabadora."
+                    else -> "✅ ${r.copiados.size} grabación(es) copiada(s).\nYa puedes desconectar la grabadora."
+                }
+                val lista = r.copiados.joinToString("\n") { "• $it" }
+                actualizar(if (lista.isEmpty()) texto else "$texto\n\n$lista")
+            }
+        }
+    }
+
+    private fun actualizar(mensaje: String?) {
+        estado.text = mensaje ?: "Conecta la grabadora para copiar sus grabaciones."
+        val destino = importador.destino?.let { nombreCorto(Uri.parse(it)) } ?: "(sin elegir)"
+        resumen.text = "Grabadoras guardadas: ${importador.origenes.size}\nDestino: $destino\n\n" +
+            "Las grabaciones se copian al destino; Syncthing las envía al PC y allá se transcriben."
+    }
+
+    private fun nombreCorto(arbol: Uri): String {
+        val id = DocumentsContract.getTreeDocumentId(arbol)
+        val lugar = if (id.startsWith("primary:")) "Celular" else "Otra memoria"
+        return "$lugar / ${id.substringAfter(':')}"
+    }
+
+    /** Memoria a la que pertenece la carpeta: "primary" (celular) o el número de la grabadora/microSD. */
+    private fun volumen(arbol: Uri): String = DocumentsContract.getTreeDocumentId(arbol).substringBefore(':')
+
+    companion object {
+        private const val PEDIR_ORIGEN = 1
+        private const val PEDIR_DESTINO = 2
+    }
+}

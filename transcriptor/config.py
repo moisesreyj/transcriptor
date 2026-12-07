@@ -66,6 +66,7 @@ POR_DEFECTO: dict[str, Any] = {
         "incluir_transcripcion": True,
     },
     "espera_archivo_estable": 5,
+    "revision_periodica": 60,
 }
 
 

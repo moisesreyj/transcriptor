@@ -209,6 +209,79 @@ class PruebasFlujo(unittest.TestCase):
         self.assertEqual(p.procesar(audio).name, destino.name)
         self.assertTrue((destino / "resumen.md").exists())
 
+    def test_revision_periodica_sin_avisos_del_observador(self):
+        """Si el observador no avisa (como pasó en segundo plano con Syncthing), la revisión lo encuentra."""
+        from unittest import mock
+
+        from transcriptor import vigilante
+
+        class ObservadorSordo:
+            def schedule(self, *a, **k):
+                pass
+
+            def start(self):
+                pass
+
+            def is_alive(self):
+                return True
+
+            def stop(self):
+                pass
+
+            def join(self, *a):
+                pass
+
+        self.cfg.update(espera_archivo_estable=0, revision_periodica=1)
+        p = Procesador(self.cfg, motor=MotorFalso(), cliente_claude=self.cliente)
+        detener = threading.Event()
+        with mock.patch.object(vigilante, "Observer", ObservadorSordo):
+            hilo = threading.Thread(target=vigilante.vigilar, args=(p, self.cfg, detener), daemon=True)
+            hilo.start()
+            try:
+                time.sleep(0.5)
+                nuevo = self.cfg["carpeta_entrada"] / "llego_sin_aviso.mp3"
+                nuevo.write_bytes(b"x" * 10)
+                limite = time.time() + 10
+                while time.time() < limite and not p.ya_procesado(nuevo):
+                    time.sleep(0.2)
+                self.assertTrue(p.ya_procesado(nuevo))
+            finally:
+                detener.set()
+                hilo.join(5)
+
+    def test_nombre_sony_da_la_fecha_y_evita_duplicados(self):
+        import os
+
+        p = Procesador(self.cfg, motor=MotorFalso(), cliente_claude=self.cliente)
+        # Copiada por la app de Android: el archivo tiene la fecha de hoy, el nombre la de la grabación
+        por_celular = self.cfg["carpeta_entrada"] / "celular" / "261206_1151.mp3"
+        por_celular.parent.mkdir()
+        por_celular.write_bytes(b"grabacion sony")
+        self.assertEqual(p.carpeta_para(por_celular).name, "2026-12-06_1151_261206_1151")
+        p.procesar(por_celular)
+        # La misma grabación llega después por el USB del PC, con otra fecha de archivo: no se repite
+        por_usb = self.cfg["carpeta_entrada"] / "grabadora" / "261206_1151.mp3"
+        por_usb.parent.mkdir()
+        por_usb.write_bytes(b"grabacion sony")
+        os.utime(por_usb, (1_700_000_000, 1_700_000_000))
+        self.assertTrue(p.ya_procesado(por_usb))
+        # Copia duplicada por Android con otro nombre: tampoco se repite
+        duplicada = self.cfg["carpeta_entrada"] / "celular" / "261206_1151 (1).mp3"
+        duplicada.write_bytes(b"grabacion sony")
+        self.assertTrue(p.ya_procesado(duplicada))
+        # Otro tamaño = otra grabación
+        por_usb.write_bytes(b"otra")
+        self.assertFalse(p.ya_procesado(por_usb))
+        # Nombres que no son de Sony siguen usando la fecha del archivo
+        from transcriptor.proceso import fecha_grabacion
+
+        from datetime import date
+
+        self.assertEqual(fecha_grabacion(self.audio).date(), date.today())
+        invalida = self.cfg["carpeta_entrada"] / "261399_9999.mp3"  # parece Sony, pero no es una fecha
+        invalida.write_bytes(b"x")
+        self.assertEqual(fecha_grabacion(invalida).date(), date.today())
+
     def test_es_audio_ignora_ocultos(self):
         from transcriptor.vigilante import es_audio
 
