@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import sys
 import threading
 import time
 from pathlib import Path
@@ -56,7 +57,32 @@ class _Manejador(FileSystemEventHandler):
             self.cola.put(Path(evento.dest_path))
 
 
-def vigilar(procesador: Procesador, config: dict) -> None:
+def bloquear_instancia(ruta: Path):
+    """Candado para que solo corra un "vigilar" a la vez. Devuelve el archivo abierto, o None si ya hay otro."""
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    archivo = open(ruta, "a+")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            archivo.seek(0)
+            msvcrt.locking(archivo.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(archivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        archivo.close()
+        return None
+    return archivo  # el candado se suelta al cerrar el archivo o al terminar el proceso
+
+
+def vigilar(procesador: Procesador, config: dict, detener: threading.Event | None = None) -> bool:
+    """Procesa lo que llegue a la carpeta de entrada hasta Ctrl+C (o hasta `detener`). False si ya había otro."""
+    candado = bloquear_instancia(Path(config["carpeta_salida"]) / ".vigilar.lock")
+    if candado is None:
+        log.error("Ya hay otro \"vigilar\" corriendo (quizá la tarea de Windows). No se inicia otro.")
+        return False
     entrada: Path = config["carpeta_entrada"]
     entrada.mkdir(parents=True, exist_ok=True)
     cola: queue.Queue[Path] = queue.Queue()
@@ -93,7 +119,7 @@ def vigilar(procesador: Procesador, config: dict) -> None:
 
     threading.Thread(target=trabajador, daemon=True).start()
 
-    detener = threading.Event()
+    detener = detener or threading.Event()
     cfg_g = config["grabadora"]
     if cfg_g["activo"]:
         # Lo que copie aparece en la carpeta de entrada y lo toma el observador de arriba
@@ -104,11 +130,13 @@ def vigilar(procesador: Procesador, config: dict) -> None:
         log.info("Esperando la grabadora (%s). Conéctala y sus audios nuevos se procesan solos.",
                  ", ".join(cfg_g["nombres"]))
     try:
-        while True:
-            time.sleep(1)
+        while not detener.wait(1):
+            pass
     except KeyboardInterrupt:
         log.info("Deteniendo...")
     finally:
         detener.set()
         observador.stop()
         observador.join()
+        candado.close()
+    return True

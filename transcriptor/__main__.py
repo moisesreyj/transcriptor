@@ -28,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--modelo", help="modelo de Whisper (sobrescribe la configuración)")
     p.add_argument("--resumen-local", action="store_true", help="resumir con Ollama: nada sale de tu PC")
     p.add_argument("--voces", action="store_true", help="separar y reconocer voces (aunque no esté en la config)")
+    p.add_argument("--registro", type=Path, metavar="ARCHIVO",
+                   help="además de la pantalla, escribir el registro en este archivo (rota a los 5 MB)")
     sub = p.add_subparsers(dest="comando", required=True)
 
     pr = sub.add_parser("procesar", help="procesa uno o varios audios")
@@ -55,6 +57,13 @@ def main(argv: list[str] | None = None) -> int:
 
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+    if args.registro:
+        from logging.handlers import RotatingFileHandler
+
+        args.registro.parent.mkdir(parents=True, exist_ok=True)
+        manejador = RotatingFileHandler(args.registro, maxBytes=5_000_000, backupCount=3, encoding="utf-8")
+        manejador.setFormatter(logging.Formatter("%(asctime)s  %(levelname)s  %(message)s", "%Y-%m-%d %H:%M:%S"))
+        logging.getLogger().addHandler(manejador)
 
     cfg = mod_config.cargar(args.config)
     if args.modelo:
@@ -173,8 +182,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from .vigilante import vigilar
 
-    vigilar(procesador, cfg)
-    return 0
+    return 0 if vigilar(procesador, cfg) else 1
 
 
 if __name__ == "__main__":
