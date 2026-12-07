@@ -37,6 +37,12 @@ Un bloque ```mermaid con un diagrama `mindmap` que organice los conceptos del au
 (nodo raíz = tema central, 3 a 6 ramas, máximo 3 niveles). En los nodos usa texto \
 simple, sin paréntesis, corchetes, llaves ni comillas.
 
+## Etiquetas
+Personas: nombres de las personas que hablan o se mencionan, separados por punto y coma \
+(sin las etiquetas HABLANTE_N). Escribe "Ninguna" si no hay.
+Temas: de 1 a 4 temas generales y reutilizables para clasificar esta nota entre muchas \
+grabaciones (p. ej. "Derecho laboral; Presupuesto 2027"), separados por punto y coma.
+
 Si la transcripción indica quién habla ("[mm:ss] Nombre: texto"), usa los nombres en el \
 resumen, las decisiones y los responsables de las tareas. Las etiquetas HABLANTE_N son \
 personas aún no identificadas: menciónalas tal cual."""
@@ -76,30 +82,35 @@ class ErrorResumen(RuntimeError):
     pass
 
 
-def _encabezado(t: Transcripcion, cfg: dict, nombre: str) -> str:
+def _encabezado(t: Transcripcion, cfg: dict, nombre: str, extra: str = "") -> str:
     contexto = f"\nContexto del usuario: {cfg['contexto']}" if cfg.get("contexto") else ""
     pendientes = sin_identificar(t)
     pista = PISTA_NOMBRES.format(etiquetas=", ".join(pendientes)) if pendientes else ""
-    return f"Archivo: {nombre}\nDuración: {_mmss(t.duracion)}{contexto}{pista}\n\n"
+    extra = f"\n{extra}" if extra else ""
+    return f"Archivo: {nombre}\nDuración: {_mmss(t.duracion)}{contexto}{extra}{pista}\n\n"
 
 
-def resumir(t: Transcripcion, cfg: dict, nombre: str, cliente=None) -> str:
-    """Genera el resumen en Markdown con el motor configurado (claude u ollama)."""
+def resumir(t: Transcripcion, cfg: dict, nombre: str, cliente=None, extra: str = "") -> str:
+    """Genera el resumen en Markdown con el motor configurado (claude u ollama).
+
+    `extra`: indicaciones adicionales para el encabezado (p. ej. temas y personas que ya existen).
+    """
     motor = cfg.get("motor", "claude")
+    encabezado = _encabezado(t, cfg, nombre, extra)
     if motor == "claude":
-        texto = _resumir_claude(t, cfg, nombre, cliente)
+        texto = _resumir_claude(t, cfg, encabezado, cliente)
     elif motor == "ollama":
         from . import resumir_local
 
-        texto = resumir_local.resumir(t, cfg, nombre, _encabezado(t, cfg, nombre))
+        texto = resumir_local.resumir(t, cfg, nombre, encabezado)
     else:
         raise ValueError(f"Motor de resumen desconocido: {motor}")
     return limpiar_mermaid(texto)
 
 
-def _resumir_claude(t: Transcripcion, cfg: dict, nombre: str, cliente: anthropic.Anthropic | None) -> str:
+def _resumir_claude(t: Transcripcion, cfg: dict, encabezado: str, cliente: anthropic.Anthropic | None) -> str:
     cliente = cliente or anthropic.Anthropic()  # usa ANTHROPIC_API_KEY o `ant auth login`
-    mensaje = f"{_encabezado(t, cfg, nombre)}<transcripcion>\n{texto_con_tiempos(t)}\n</transcripcion>"
+    mensaje = f"{encabezado}<transcripcion>\n{texto_con_tiempos(t)}\n</transcripcion>"
 
     # Streaming: evita timeouts con transcripciones largas.
     # fallbacks="default": si el modelo rechaza por política, la API reintenta con otro modelo.

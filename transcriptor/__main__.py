@@ -8,6 +8,7 @@
     python -m transcriptor importar                     # copiar y procesar lo nuevo de la grabadora conectada
     python -m transcriptor importar --unidades          # ver las unidades conectadas y su etiqueta
     python -m transcriptor etiquetar                    # poner nombre a las voces pendientes
+    python -m transcriptor obsidian                     # pasar lo ya procesado a la bóveda de Obsidian
     python -m transcriptor voces                        # ver personas guardadas
     python -m transcriptor voces --borrar "Juan"        # borrar la huella de voz de alguien
 """
@@ -48,6 +49,10 @@ def main(argv: list[str] | None = None) -> int:
     vo = sub.add_parser("voces", help="lista o borra personas de la biblioteca de voces")
     vo.add_argument("--borrar", metavar="NOMBRE")
 
+    ob = sub.add_parser("obsidian", help="pasa a la bóveda de Obsidian las grabaciones ya procesadas")
+    ob.add_argument("carpetas", nargs="*", type=Path, help="carpetas de salida (por defecto: todas)")
+    ob.add_argument("--resumir", action="store_true", help="regenerar el resumen para sacar personas y temas")
+
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
 
@@ -59,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.voces:
         cfg["hablantes"]["activo"] = True
 
+    from . import salida as salida_mod
     from .proceso import Procesador
 
     procesador = Procesador(cfg)
@@ -125,6 +131,29 @@ def main(argv: list[str] | None = None) -> int:
         except (KeyboardInterrupt, EOFError):
             print("\nEtiquetado interrumpido; lo ya confirmado quedó guardado.")
         return 0
+
+    if args.comando == "obsidian":
+        if procesador.boveda() is None:
+            print("Activa la bóveda en config.yaml: obsidian.activo: true y obsidian.boveda: \"C:/ruta/a/la/boveda\"")
+            return 1
+        carpetas = args.carpetas
+        if not carpetas and procesador.salida.exists():
+            carpetas = [c for c in sorted(procesador.salida.iterdir()) if (c / "transcripcion.json").exists()]
+        errores = 0
+        for carpeta in carpetas:
+            try:
+                if args.resumir:
+                    t = salida_mod.cargar_transcripcion(carpeta)
+                    if t is None:
+                        logging.warning("%s: no tiene transcripción.", carpeta.name)
+                        continue
+                    procesador._resumir(t, carpeta, carpeta.name)
+                elif procesador.a_obsidian(carpeta) is None:
+                    logging.warning("%s: no tiene resumen; usa --resumir para generarlo.", carpeta.name)
+            except Exception as e:
+                logging.error("Falló %s: %s", carpeta.name, e)
+                errores += 1
+        return 1 if errores else 0
 
     if args.comando == "voces":
         bib = procesador.biblioteca()

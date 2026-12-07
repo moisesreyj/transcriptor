@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import hablantes as hb
+from . import obsidian
 from . import resumir as mod_resumir
 from . import salida
 from .resumir import _mmss
@@ -118,8 +119,33 @@ class Procesador:
         cfg_r = self.config["resumen"]
         modelo = cfg_r["ollama"]["modelo"] if cfg_r.get("motor") == "ollama" else cfg_r["modelo"]
         log.info("Generando resumen y mapa conceptual con %s (%s) ...", modelo, cfg_r.get("motor", "claude"))
-        md = mod_resumir.resumir(t, cfg_r, nombre, self.cliente_claude)
+        bov = self.boveda()
+        extra = bov.pista(self._personas_conocidas()) if bov else ""
+        md = mod_resumir.resumir(t, cfg_r, nombre, self.cliente_claude, extra=extra)
         salida.guardar_resumen(md, destino)
+        if bov:
+            self.a_obsidian(destino, md, t, nombre)
+
+    # --- segundo cerebro (Obsidian) ---
+    def boveda(self) -> obsidian.Boveda | None:
+        cfg = self.config["obsidian"]
+        return obsidian.Boveda(cfg) if cfg["activo"] and cfg["boveda"] else None
+
+    def _personas_conocidas(self) -> list[str]:
+        return sorted(self.biblioteca().personas)  # nombres de la biblioteca de voces (si la hay)
+
+    def a_obsidian(self, destino: Path, md: str | None = None, t: Transcripcion | None = None,
+                   origen: str = "") -> Path | None:
+        """Escribe (o actualiza) la nota de Obsidian de una carpeta de salida ya resumida."""
+        bov = self.boveda()
+        resumen = destino / "resumen.md"
+        if bov is None or (md is None and not resumen.exists()):
+            return None
+        md = md if md is not None else resumen.read_text(encoding="utf-8")
+        t = t if t is not None else salida.cargar_transcripcion(destino)
+        nota = bov.escribir(destino, md, t, origen)
+        log.info("Nota en Obsidian → %s", nota)
+        return nota
 
     def _separar_voces(self, ruta: Path, t: Transcripcion, destino: Path) -> None:
         cfg = self.config["hablantes"]

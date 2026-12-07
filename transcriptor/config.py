@@ -57,6 +57,14 @@ POR_DEFECTO: dict[str, Any] = {
         "borrar_tras_copiar": False,
         "intervalo": 5,
     },
+    "obsidian": {
+        "activo": False,
+        "boveda": "",
+        "carpeta_notas": "Grabaciones",
+        "carpeta_personas": "Personas",
+        "carpeta_temas": "Temas",
+        "incluir_transcripcion": True,
+    },
     "espera_archivo_estable": 5,
 }
 

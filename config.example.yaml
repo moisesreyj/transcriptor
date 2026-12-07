@@ -66,5 +66,15 @@ grabadora:
   borrar_tras_copiar: false    # true = libera espacio borrando de la grabadora lo ya copiado y verificado
   intervalo: 5                 # cada cuántos segundos revisa si la conectaste
 
+# Segundo cerebro: cada grabación se vuelve una nota de Obsidian enlazada a personas y temas.
+# La bóveda es una carpeta normal; ábrela en Obsidian con "Abrir carpeta como bóveda".
+obsidian:
+  activo: false
+  boveda: "C:/Grabaciones/Segundo cerebro"
+  carpeta_notas: Grabaciones   # una nota por grabación
+  carpeta_personas: Personas   # una ficha por persona (no se sobrescribe)
+  carpeta_temas: Temas         # una ficha por tema (no se sobrescribe)
+  incluir_transcripcion: true  # la transcripción completa, plegada al final de la nota
+
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
 espera_archivo_estable: 5
