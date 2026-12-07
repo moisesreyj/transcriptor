@@ -176,6 +176,21 @@ Al etiquetar: **Enter** acepta la sugerencia (o lo deja para después), **`-`** 
 - Los umbrales (`umbral_automatico` 0.65, `umbral_sugerencia` 0.40) son un punto de partida. Si confunde personas, sube `umbral_automatico`; si pregunta demasiado, bájalo.
 - **Privacidad:** las huellas de voz son datos biométricos (en Colombia, datos sensibles según la Ley 1581). Se guardan **solo en tu PC** (`salida/.voces.json`), nunca se envían a Claude. Avisa a las personas que estás grabando.
 
+## Que todo arranque solo con Windows (sin iniciar sesión)
+
+Para que lo que llegue del celular o de la grabadora se procese aunque nadie haya iniciado sesión (por ejemplo, después de un reinicio por actualizaciones), crea dos tareas programadas. Ejecuta esto **en PowerShell como administrador**, desde la carpeta del proyecto:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\tareas-windows.ps1
+```
+
+- **Transcriptor - vigilar**: procesa la carpeta de entrada y la grabadora USB. Su registro queda en `registros\transcriptor.log`.
+- **Syncthing - al arrancar**: recibe los audios del celular. Reemplaza la tarea que solo arrancaba al iniciar sesión.
+
+Arrancan al encender el PC, con tu usuario y en segundo plano, sin guardar tu contraseña. Se reinician solas si fallan y no se detienen al pasar a batería. Si abres `vigilar` a mano mientras la tarea corre, no arranca un segundo: avisa y sale. Para quitarlas: `scripts\tareas-windows.ps1 -Quitar`.
+
+Si el PC entra en suspensión no se procesa nada: déjalo conectado al cargador y con la suspensión desactivada (o larga) en *Configuración → Sistema → Energía*.
+
 ## Usar dos equipos (sugerido)
 
 ```

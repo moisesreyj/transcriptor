@@ -168,7 +168,9 @@ class PruebasFlujo(unittest.TestCase):
         papelera = self.cfg["carpeta_entrada"] / "celular" / ".trash"
         papelera.mkdir(parents=True)
         (papelera / "borrada.m4a").write_bytes(b"x" * 100)
-        hilo = threading.Thread(target=vigilante.vigilar, args=(p, self.cfg), daemon=True)
+        detener = threading.Event()
+        resultado = []
+        hilo = threading.Thread(target=lambda: resultado.append(vigilante.vigilar(p, self.cfg, detener)), daemon=True)
         hilo.start()
         time.sleep(1)
         nuevo = self.cfg["carpeta_entrada"] / "clase.m4a"
@@ -176,13 +178,26 @@ class PruebasFlujo(unittest.TestCase):
         (self.cfg["carpeta_entrada"] / "notas.txt").write_text("no es audio")
         (papelera / "otra.m4a").write_bytes(b"x" * 100)
 
-        limite = time.time() + 15
-        while time.time() < limite and not (p.ya_procesado(nuevo) and p.ya_procesado(self.audio)):
-            time.sleep(0.5)
-        self.assertTrue(p.ya_procesado(self.audio))  # el que ya estaba
-        self.assertTrue(p.ya_procesado(nuevo))  # el que llegó después
-        time.sleep(1.5)  # margen por si la papelera se procesara (no debe)
-        self.assertEqual(MotorFalso.llamadas, 2)
+        try:
+            limite = time.time() + 15
+            while time.time() < limite and not (p.ya_procesado(nuevo) and p.ya_procesado(self.audio)):
+                time.sleep(0.5)
+            self.assertTrue(p.ya_procesado(self.audio))  # el que ya estaba
+            self.assertTrue(p.ya_procesado(nuevo))  # el que llegó después
+            time.sleep(1.5)  # margen por si la papelera se procesara (no debe)
+            self.assertEqual(MotorFalso.llamadas, 2)
+
+            # Un segundo "vigilar" (p. ej. a mano, con la tarea de Windows corriendo) no arranca
+            with self.assertLogs("transcriptor", "ERROR"):
+                self.assertFalse(vigilante.vigilar(p, self.cfg))
+        finally:
+            detener.set()
+            hilo.join(5)
+        self.assertEqual(resultado, [True])
+        # Al detenerse suelta el candado: se puede volver a vigilar
+        candado = vigilante.bloquear_instancia(self.cfg["carpeta_salida"] / ".vigilar.lock")
+        self.assertIsNotNone(candado)
+        candado.close()
 
     def test_carpeta_con_nombre_del_celular(self):
         # Grabadora de Samsung: espacio no separable y punto final antes de la extensión
