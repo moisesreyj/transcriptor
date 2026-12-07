@@ -64,6 +64,7 @@ grabadora:
   carpeta: REC_FILE            # solo copia lo que esté dentro de esta carpeta (no la música); "" = toda la unidad
   subcarpeta: grabadora
   borrar_tras_copiar: false    # true = libera espacio borrando de la grabadora lo ya copiado y verificado
+  borrar_tras_dias: 0          # p. ej. 7: al conectarla, borra lo ya copiado que tenga más de 7 días
   intervalo: 5                 # cada cuántos segundos revisa si la conectaste
 
 # Segundo cerebro: cada grabación se vuelve una nota de Obsidian enlazada a personas y temas.
@@ -83,6 +84,13 @@ obsidian:
   carpeta_semanas: Semanas     # un resumen por semana (AAAA-Wnn), generado el domingo
   hora_cierre_semana: 20       # hora del domingo en que se cierra la semana
   incluir_transcripcion: true  # la transcripción completa, plegada al final de la nota
+
+# Mantener limpio: los audios ya procesados salen de la carpeta de entrada tras N días y se
+# guardan en la carpeta de archivo del PC. Si la entrada es una carpeta de Syncthing (el celular),
+# también se borran del celular. 0 = no mover nada.
+limpieza:
+  archivar_tras_dias: 0
+  carpeta_archivo: ""          # por defecto "audios" junto a la carpeta de salida
 
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
 espera_archivo_estable: 5

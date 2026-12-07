@@ -326,6 +326,15 @@ class Procesador:
         self.nota_de_voces()
         return carpetas
 
+    def archivar_antiguos(self) -> None:
+        """Saca de la entrada (y del celular) los audios procesados hace tiempo; quedan en el archivo del PC."""
+        from .limpieza import archivar_procesados
+
+        try:
+            archivar_procesados(self)
+        except Exception:
+            log.exception("No se pudieron archivar los audios procesados")
+
     def resumen_semanal(self) -> None:
         """Genera en Obsidian los resúmenes de las semanas que ya terminaron."""
         from .semanal import Semanal

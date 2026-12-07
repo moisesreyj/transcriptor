@@ -172,6 +172,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
                 ultima = time.time()
                 revisar()
                 indices()
+                procesador.archivar_antiguos()
     except KeyboardInterrupt:
         log.info("Deteniendo...")
     finally:

@@ -14,6 +14,7 @@ import shutil
 import string
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -156,8 +157,10 @@ class Importador:
                 raiz, self.cfg["carpeta"],
             )
         registro = self._registro()
+        ya_copiados = set(registro)  # de conexiones anteriores: candidatos a borrar de la grabadora
         borrar = bool(self.cfg.get("borrar_tras_copiar"))
         nuevos: list[Path] = []
+        completo = True
         for ruta in audios:
             parcial = None
             try:
@@ -194,8 +197,29 @@ class Importador:
                 )
                 if parcial is not None:
                     parcial.unlink(missing_ok=True)
+                completo = False
                 break
+        dias = self.cfg.get("borrar_tras_dias", 0)
+        if dias and completo:
+            self.borrar_antiguos(audios, ya_copiados, dias)
         return nuevos
+
+    def borrar_antiguos(self, audios: list[Path], ya_copiados: set[str], dias: float,
+                        ahora: float | None = None) -> list[Path]:
+        """Borra de la grabadora las grabaciones con más de `dias` que ya se copiaron en otra conexión."""
+        ahora = ahora or time.time()
+        borrados = []
+        for ruta in audios:
+            try:
+                if self._clave(ruta) in ya_copiados and ahora - ruta.stat().st_mtime >= dias * 86400:
+                    ruta.unlink()
+                    borrados.append(ruta)
+            except OSError as e:
+                log.warning("No se pudo borrar %s de la grabadora: %s", ruta.name, e)
+        if borrados:
+            log.info("Borradas de la grabadora %d grabación(es) de hace más de %g días (ya estaban copiadas).",
+                     len(borrados), dias)
+        return borrados
 
 
 def vigilar_conexiones(

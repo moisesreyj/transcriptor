@@ -74,8 +74,8 @@ class MainActivity : Activity() {
             )
             return
         }
-        val permisos = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-            (if (codigo == PEDIR_DESTINO) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+        // Escritura también en la grabadora: hace falta para borrar lo copiado hace más de una semana
+        val permisos = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         contentResolver.takePersistableUriPermission(uri, permisos)
         if (codigo == PEDIR_DESTINO) {
             importador.destino = uri.toString()
@@ -117,7 +117,10 @@ class MainActivity : Activity() {
                     else -> "✅ ${r.copiados.size} grabación(es) copiada(s).\nYa puedes desconectar la grabadora."
                 }
                 val lista = r.copiados.joinToString("\n") { "• $it" }
-                actualizar(if (lista.isEmpty()) texto else "$texto\n\n$lista")
+                var extra = ""
+                if (r.borrados > 0) extra += "\n\n🧹 Se borraron de la grabadora ${r.borrados} grabación(es) de hace más de ${Importador.DIAS_BORRAR} días (ya estaban copiadas)."
+                if (r.sinPermisoBorrar) extra += "\n\n⚠️ Para borrar de la grabadora lo antiguo, vuelve a tocar \"Agregar grabadora\" y elige otra vez su carpeta REC_FILE."
+                actualizar((if (lista.isEmpty()) texto else "$texto\n\n$lista") + extra)
             }
         }
     }
@@ -126,7 +129,8 @@ class MainActivity : Activity() {
         estado.text = mensaje ?: "Conecta la grabadora para copiar sus grabaciones."
         val destino = importador.destino?.let { nombreCorto(Uri.parse(it)) } ?: "(sin elegir)"
         resumen.text = "Grabadoras guardadas: ${importador.origenes.size}\nDestino: $destino\n\n" +
-            "Las grabaciones se copian al destino; Syncthing las envía al PC y allá se transcriben."
+            "Las grabaciones se copian al destino; Syncthing las envía al PC y allá se transcriben. " +
+            "Lo copiado hace más de ${Importador.DIAS_BORRAR} días se borra de la grabadora."
     }
 
     private fun nombreCorto(arbol: Uri): String {
