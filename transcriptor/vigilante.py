@@ -17,8 +17,15 @@ from .proceso import Procesador
 log = logging.getLogger("transcriptor")
 
 
-def es_audio(ruta: Path) -> bool:
-    return ruta.suffix.lower() in EXTENSIONES_AUDIO and not ruta.name.startswith(".")
+def es_audio(ruta: Path, base: Path | None = None) -> bool:
+    """Audio a procesar: ni archivos ni carpetas ocultas (".trash" de la app del celular, ".stfolder" de Syncthing)."""
+    if ruta.suffix.lower() not in EXTENSIONES_AUDIO:
+        return False
+    try:
+        partes = ruta.relative_to(base).parts if base else (ruta.name,)
+    except ValueError:
+        partes = (ruta.name,)
+    return not any(p.startswith(".") for p in partes)
 
 
 def esperar_estable(ruta: Path, segundos: float, intervalo: float = 1.0) -> bool:
@@ -56,7 +63,7 @@ def vigilar(procesador: Procesador, config: dict) -> None:
 
     # Lo que ya estaba en la carpeta y no se ha procesado
     for ruta in sorted(entrada.rglob("*")):
-        if ruta.is_file() and es_audio(ruta) and not procesador.ya_procesado(ruta):
+        if ruta.is_file() and es_audio(ruta, entrada) and not procesador.ya_procesado(ruta):
             cola.put(ruta)
 
     observador = Observer()
@@ -70,7 +77,7 @@ def vigilar(procesador: Procesador, config: dict) -> None:
         while True:
             ruta = cola.get()
             try:
-                if ruta in en_cola or not es_audio(ruta):
+                if ruta in en_cola or not es_audio(ruta, entrada):
                     continue
                 en_cola.add(ruta)
                 if not esperar_estable(ruta, config["espera_archivo_estable"]):

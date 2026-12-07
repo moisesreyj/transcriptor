@@ -72,7 +72,10 @@ class Procesador:
 
     def carpeta_para(self, ruta: Path) -> Path:
         fecha = datetime.fromtimestamp(ruta.stat().st_mtime).strftime("%Y-%m-%d_%H%M")
-        return self.salida / f"{fecha}_{ruta.stem}"
+        # Nombres del celular como "lunes, 1 h 09 min a. m..m4a": espacios raros y punto final,
+        # que Windows quita en silencio de los nombres de carpeta
+        nombre = re.sub(r"\s+", " ", ruta.stem).strip(" .") or "audio"
+        return self.salida / f"{fecha}_{nombre}"
 
     # --- flujo ---
     def procesar(self, ruta: Path, con_resumen: bool | None = None) -> Path:

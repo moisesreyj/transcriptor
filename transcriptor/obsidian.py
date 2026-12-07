@@ -152,7 +152,9 @@ class Boveda:
         registro = carpeta / "obsidian.json"
         anterior = None
         if registro.exists():
-            anterior = self.raiz / json.loads(registro.read_text(encoding="utf-8"))["nota"]
+            previo_reg = json.loads(registro.read_text(encoding="utf-8"))
+            anterior = self.raiz / previo_reg["nota"]
+            origen = origen or previo_reg.get("origen", "")
         ruta = self.notas / f"{nombre}.md"
         n = 2
         while ruta.exists() and ruta != anterior:
@@ -185,7 +187,7 @@ class Boveda:
         if anterior and anterior.exists() and anterior != ruta:
             anterior.unlink()
         registro.write_text(
-            json.dumps({"nota": ruta.relative_to(self.raiz).as_posix()}, ensure_ascii=False), encoding="utf-8"
+            json.dumps({"nota": ruta.relative_to(self.raiz).as_posix(), "origen": origen}, ensure_ascii=False), encoding="utf-8"
         )
 
         for p in personas:
