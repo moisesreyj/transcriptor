@@ -75,6 +75,21 @@ class PruebasGrabadora(unittest.TestCase):
         self.assertEqual(list(self.rec.iterdir()), [])
         self.assertTrue((self.usb / "MUSIC" / "cancion.mp3").exists())
 
+    def test_borrar_tras_dias(self):
+        self.cfg["grabadora"]["borrar_tras_dias"] = 7
+        imp = grabadora.Importador(self.cfg)
+        imp.importar(self.usb)
+        self.assertTrue((self.rec / "261206_1030.mp3").exists())  # recién copiadas: no se borran aún
+        reciente = self.grabar("261207_0900.mp3", b"de hoy")
+        os.utime(reciente, None)  # grabada hoy
+        nuevos = imp.importar(self.usb)
+        self.assertEqual([p.name for p in nuevos], ["261207_0900.mp3"])
+        self.assertEqual(sorted(p.name for p in self.rec.iterdir()), ["261207_0900.mp3"])  # viejas: borradas
+        self.assertTrue((imp.entrada / "261206_1030.mp3").exists())  # la copia sigue en el PC
+        self.assertTrue((self.usb / "MUSIC" / "cancion.mp3").exists())
+        imp.importar(self.usb)
+        self.assertTrue(reciente.exists())  # la de hoy espera su semana
+
     def test_lo_ya_procesado_no_se_copia(self):
         imp = grabadora.Importador(self.cfg, ya_procesado=lambda r: r.name == "261206_1030.mp3")
         self.assertEqual([p.name for p in imp.importar(self.usb)], ["261206_1500.mp3"])

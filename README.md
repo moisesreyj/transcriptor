@@ -70,7 +70,15 @@ Con `python -m transcriptor vigilar` corriendo, **conecta la grabadora al PC** (
 - Solo copia lo que está en la carpeta `REC_FILE` (tus grabaciones), no la música.
 - Conserva la fecha de la grabación, así que la carpeta de salida queda con la fecha real.
 - Lo que ya copió no lo vuelve a copiar (`salida\.importados.json`). Si se desconecta a mitad de la copia, lo que faltó se copia la próxima vez.
-- Por defecto **no borra nada** de la grabadora. Si quieres que la vacíe sola, pon `grabadora.borrar_tras_copiar: true`: solo borra lo que copió y verificó byte a byte.
+- Por defecto **no borra nada** de la grabadora. Si quieres que la vacíe sola, pon `grabadora.borrar_tras_copiar: true`: solo borra lo que copió y verificó byte a byte. Con `grabadora.borrar_tras_dias: 7` deja una semana de margen: al conectarla, borra lo que ya se copió en una conexión anterior y tiene más de 7 días. La app de Android hace lo mismo a los 7 días; desde la versión 0.5 pide también permiso de escritura sobre la grabadora, así que hay que volver a tocar "Agregar grabadora".
+
+### Mantener limpio: archivar lo ya procesado
+
+Con `limpieza.archivar_tras_dias: 7`, los audios ya procesados que llevan 7 días en la carpeta de entrada pasan a `C:\Grabaciones\audios`, o a la carpeta que indique `limpieza.carpeta_archivo`. Ahí se conservan, para volver a escucharlos o reprocesarlos.
+
+Como la carpeta del celular es una carpeta de Syncthing, al salir de la entrada también **se borran del celular**. Para eso, la carpeta del celular tiene que estar como "Enviar y recibir" en Syncthing-Fork.
+
+Lo que aún no se ha procesado nunca se mueve. Para las copias que hace la app de Android, los 7 días se cuentan desde la copia, no desde la grabación.
 
 ```powershell
 python -m transcriptor importar                 # una sola vez, sin dejar "vigilar" corriendo

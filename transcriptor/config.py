@@ -55,6 +55,7 @@ POR_DEFECTO: dict[str, Any] = {
         "carpeta": "REC_FILE",
         "subcarpeta": "grabadora",
         "borrar_tras_copiar": False,
+        "borrar_tras_dias": 0,  # borra de la grabadora lo ya copiado cuando la grabación tiene más de N días
         "intervalo": 5,
     },
     "obsidian": {
@@ -72,6 +73,10 @@ POR_DEFECTO: dict[str, Any] = {
         "carpeta_semanas": "Semanas",
         "hora_cierre_semana": 20,
         "incluir_transcripcion": True,
+    },
+    "limpieza": {
+        "archivar_tras_dias": 0,  # audios procesados: salen de la entrada (y del celular) tras N días
+        "carpeta_archivo": "",    # por defecto: "audios" junto a la carpeta de salida
     },
     "espera_archivo_estable": 5,
     "revision_periodica": 60,

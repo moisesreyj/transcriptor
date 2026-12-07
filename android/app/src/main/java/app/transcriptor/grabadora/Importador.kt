@@ -29,7 +29,10 @@ class Importador(context: Context) {
 
     data class Doc(val id: String, val uri: Uri, val nombre: String, val tam: Long, val fecha: Long, val esCarpeta: Boolean)
 
-    data class Resultado(val copiados: List<String>, val pendientes: Int, val error: String?, val sinConectar: Int)
+    data class Resultado(
+        val copiados: List<String>, val pendientes: Int, val error: String?, val sinConectar: Int,
+        val borrados: Int = 0, val sinPermisoBorrar: Boolean = false,
+    )
 
     private fun hijos(arbol: Uri, docId: String): List<Doc> {
         val cols = arrayOf(
@@ -91,9 +94,14 @@ class Importador(context: Context) {
         var sinConectar = 0
 
         val nuevos = mutableListOf<Doc>()
+        val antiguos = mutableListOf<Doc>()  // copiados en otra conexión y con más de DIAS_BORRAR días
+        val limite = System.currentTimeMillis() - DIAS_BORRAR * 86_400_000L
         for (origen in origenes) {
             if (!disponible(origen)) { sinConectar++; continue }
-            nuevos += audios(origen).filter { clave(it) !in registro }
+            for (d in audios(origen)) {
+                if (clave(d) !in registro) nuevos += d
+                else if (DIAS_BORRAR > 0 && d.fecha in 1 until limite) antiguos += d
+            }
         }
         // Se actualiza al copiar: la grabadora puede tener dos archivos con el mismo nombre en carpetas distintas
         val existentes = hijos(dest, destId).associate { it.nombre to it.tam }.toMutableMap()
@@ -125,13 +133,28 @@ class Importador(context: Context) {
                 return Resultado(copiados, nuevos.size - copiados.size, "Se interrumpió con ${d.nombre}: ${e.message}", sinConectar)
             }
         }
-        return Resultado(copiados, 0, null, sinConectar)
+        // Lo ya copiado hace tiempo se borra de la grabadora para que no se llene
+        var borrados = 0
+        var sinPermiso = false
+        for (d in antiguos) {
+            try {
+                if (DocumentsContract.deleteDocument(resolver, d.uri)) borrados++
+            } catch (e: SecurityException) {
+                sinPermiso = true  // grabadora agregada con una versión anterior: solo permiso de lectura
+                break
+            } catch (e: Exception) {
+                // se intenta de nuevo en la próxima conexión
+            }
+        }
+        return Resultado(copiados, 0, null, sinConectar, borrados, sinPermiso)
     }
 
     private fun guardar(registro: Set<String>) = prefs.edit().putStringSet("importados", registro).apply()
 
     companion object {
         const val CARPETA = "REC_FILE"
+        /** Días que una grabación ya copiada se queda en la grabadora antes de borrarla. */
+        const val DIAS_BORRAR = 7
         val EXTENSIONES = setOf("mp3", "wav", "m4a", "wma", "aac", "flac", "ogg", "opus")
 
         fun clave(d: Doc) = "${d.nombre}|${d.tam}|${d.fecha}"
