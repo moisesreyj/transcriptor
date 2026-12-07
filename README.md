@@ -135,6 +135,32 @@ Además, la app mantiene dos tipos de nota que se regeneran solos:
 
 Si marcas una tarea como hecha (`[x]`) en Pendientes, en el diario o en la grabación, en menos de un minuto queda hecha en la nota de la grabación y sale de Pendientes. También cuentan las casillas que agregues en `## Mis notas` de una grabación. Lo que escribas en `## Mis notas` de Pendientes o del diario se conserva. Si ya tenías una nota diaria escrita a mano, su contenido pasa a `## Mis notas`.
 
+### Resumen semanal
+
+Cada domingo a las 20:00 (`obsidian.hora_cierre_semana`), `vigilar` escribe **`Semanas/AAAA-Wnn.md`** con lo esencial de la semana. El modelo redacta, a partir de los resúmenes de las grabaciones (sin las transcripciones):
+
+- en pocas palabras;
+- lo más importante;
+- decisiones;
+- personas;
+- temas;
+- qué sigue la próxima semana.
+
+La app agrega:
+
+- los **pendientes abiertos**, que se mantienen al día y se pueden marcar como hechos ahí mismo, igual que en Pendientes;
+- la lista de grabaciones por día;
+- enlaces a la semana anterior y a la siguiente.
+
+Si después llegan más grabaciones de esa semana (por ejemplo, al importar la grabadora el lunes), el resumen se rehace. Lo que escribas en `## Mis notas` se conserva.
+
+Para generar la semana actual sin esperar al domingo:
+
+```powershell
+python -m transcriptor semana               # esta semana
+python -m transcriptor semana 2026-12-01    # la semana de ese día
+```
+
 ### Preguntarle al segundo cerebro
 
 En la nota **`Preguntas.md`** escribe tu pregunta después de `Pregunta:`, por ejemplo *"¿Qué quedamos con Juan sobre el presupuesto?"*, y deja de escribir. Unos 30 segundos después de que la nota deja de cambiar, `vigilar` la responde debajo, en `## Respuestas`. Funciona también desde el celular si la bóveda está sincronizada.

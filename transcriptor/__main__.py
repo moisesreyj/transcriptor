@@ -10,6 +10,7 @@
     python -m transcriptor etiquetar                    # poner nombre a las voces pendientes
     python -m transcriptor obsidian                     # pasar lo ya procesado a la bóveda de Obsidian
     python -m transcriptor preguntar "¿Qué quedé de hacer esta semana?"
+    python -m transcriptor semana                       # resumen de esta semana (sin esperar al domingo)
     python -m transcriptor voces                        # ver personas guardadas
     python -m transcriptor voces --borrar "Juan"        # borrar la huella de voz de alguien
     python -m transcriptor voces --unir "JUAN" "Juan Pérez"   # misma persona con dos nombres
@@ -57,6 +58,9 @@ def main(argv: list[str] | None = None) -> int:
 
     pr = sub.add_parser("preguntar", help="pregúntale algo a tu segundo cerebro (las notas de Obsidian)")
     pr.add_argument("pregunta", nargs="+")
+
+    se = sub.add_parser("semana", help="genera ya el resumen de una semana en Obsidian")
+    se.add_argument("fecha", nargs="?", help="un día de esa semana, AAAA-MM-DD (por defecto: hoy)")
 
     ob = sub.add_parser("obsidian", help="pasa a la bóveda de Obsidian las grabaciones ya procesadas")
     ob.add_argument("carpetas", nargs="*", type=Path, help="carpetas de salida (por defecto: todas)")
@@ -170,6 +174,19 @@ def main(argv: list[str] | None = None) -> int:
                 logging.error("Falló %s: %s", carpeta.name, e)
                 errores += 1
         return 1 if errores else 0
+
+    if args.comando == "semana":
+        from datetime import date
+
+        from .semanal import Semanal
+
+        sem = Semanal(procesador)
+        if sem.bov is None:
+            print("Activa la bóveda en config.yaml: obsidian.activo: true y obsidian.boveda: ...")
+            return 1
+        ruta = sem.generar(date.fromisoformat(args.fecha) if args.fecha else date.today())
+        print(f"Resumen semanal → {ruta}" if ruta else "Esa semana no tiene grabaciones.")
+        return 0
 
     if args.comando == "preguntar":
         from .preguntas import Preguntas
