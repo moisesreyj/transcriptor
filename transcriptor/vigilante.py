@@ -11,6 +11,7 @@ from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 from .config import EXTENSIONES_AUDIO
+from .grabadora import Importador, vigilar_conexiones
 from .proceso import Procesador
 
 log = logging.getLogger("transcriptor")
@@ -84,11 +85,23 @@ def vigilar(procesador: Procesador, config: dict) -> None:
                 cola.task_done()
 
     threading.Thread(target=trabajador, daemon=True).start()
+
+    detener = threading.Event()
+    cfg_g = config["grabadora"]
+    if cfg_g["activo"]:
+        # Lo que copie aparece en la carpeta de entrada y lo toma el observador de arriba
+        importador = Importador(config, ya_procesado=procesador.ya_procesado)
+        threading.Thread(
+            target=vigilar_conexiones, args=(importador, cfg_g["intervalo"], detener), daemon=True
+        ).start()
+        log.info("Esperando la grabadora (%s). Conéctala y sus audios nuevos se procesan solos.",
+                 ", ".join(cfg_g["nombres"]))
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
         log.info("Deteniendo...")
     finally:
+        detener.set()
         observador.stop()
         observador.join()

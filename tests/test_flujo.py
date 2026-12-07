@@ -106,6 +106,7 @@ class PruebasFlujo(unittest.TestCase):
         self.cfg = mod_config.cargar(None)
         self.cfg["carpeta_entrada"] = self.tmp / "entrada"
         self.cfg["carpeta_salida"] = self.tmp / "salida"
+        self.cfg["grabadora"]["activo"] = False  # que no tome una grabadora real conectada
         self.cfg["carpeta_entrada"].mkdir()
         self.audio = self.cfg["carpeta_entrada"] / "reunion.mp3"
         self.audio.write_bytes(b"audio falso")
