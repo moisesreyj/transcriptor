@@ -9,6 +9,7 @@
     python -m transcriptor importar --unidades          # ver las unidades conectadas y su etiqueta
     python -m transcriptor etiquetar                    # poner nombre a las voces pendientes
     python -m transcriptor obsidian                     # pasar lo ya procesado a la bóveda de Obsidian
+    python -m transcriptor preguntar "¿Qué quedé de hacer esta semana?"
     python -m transcriptor voces                        # ver personas guardadas
     python -m transcriptor voces --borrar "Juan"        # borrar la huella de voz de alguien
     python -m transcriptor voces --unir "JUAN" "Juan Pérez"   # misma persona con dos nombres
@@ -53,6 +54,9 @@ def main(argv: list[str] | None = None) -> int:
     vo.add_argument("--borrar", metavar="NOMBRE")
     vo.add_argument("--unir", nargs=2, metavar=("VIEJO", "NUEVO"),
                     help="une dos nombres de la misma persona y actualiza sus grabaciones")
+
+    pr = sub.add_parser("preguntar", help="pregúntale algo a tu segundo cerebro (las notas de Obsidian)")
+    pr.add_argument("pregunta", nargs="+")
 
     ob = sub.add_parser("obsidian", help="pasa a la bóveda de Obsidian las grabaciones ya procesadas")
     ob.add_argument("carpetas", nargs="*", type=Path, help="carpetas de salida (por defecto: todas)")
@@ -166,6 +170,16 @@ def main(argv: list[str] | None = None) -> int:
                 logging.error("Falló %s: %s", carpeta.name, e)
                 errores += 1
         return 1 if errores else 0
+
+    if args.comando == "preguntar":
+        from .preguntas import Preguntas
+
+        pr = Preguntas(procesador)
+        if pr.bov is None:
+            print("Activa la bóveda en config.yaml: obsidian.activo: true y obsidian.boveda: \"C:/ruta/a/la/boveda\"")
+            return 1
+        print(pr.responder(" ".join(args.pregunta)))
+        return 0
 
     if args.comando == "voces":
         bib = procesador.biblioteca()

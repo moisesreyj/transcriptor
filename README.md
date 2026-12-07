@@ -135,6 +135,18 @@ Además, la app mantiene dos tipos de nota que se regeneran solos:
 
 Si marcas una tarea como hecha (`[x]`) en Pendientes, en el diario o en la grabación, en menos de un minuto queda hecha en la nota de la grabación y sale de Pendientes. También cuentan las casillas que agregues en `## Mis notas` de una grabación. Lo que escribas en `## Mis notas` de Pendientes o del diario se conserva. Si ya tenías una nota diaria escrita a mano, su contenido pasa a `## Mis notas`.
 
+### Preguntarle al segundo cerebro
+
+En la nota **`Preguntas.md`** escribe tu pregunta después de `Pregunta:`, por ejemplo *"¿Qué quedamos con Juan sobre el presupuesto?"*, y deja de escribir. Unos 30 segundos después de que la nota deja de cambiar, `vigilar` la responde debajo, en `## Respuestas`. Funciona también desde el celular si la bóveda está sincronizada.
+
+Para responder, el modelo primero elige las grabaciones relevantes a partir de un catálogo con su fecha, sus personas, sus temas y su resumen. Después lee esas notas completas, con la transcripción, y responde con enlaces `[[...]]` a las grabaciones de donde salió cada dato. Usa el mismo motor que los resúmenes: Claude u Ollama.
+
+Desde la terminal:
+
+```powershell
+python -m transcriptor preguntar "¿Qué tareas quedaron pendientes esta semana?"
+```
+
 Claude propone las personas y los temas de cada grabación. La app le pasa los temas y las personas que ya existen en la bóveda para que **reutilice los mismos nombres** y no aparezcan "Presupuesto" y "Presupuestos" como temas distintos. Las fichas de `Personas/` y `Temas/` se crean una sola vez y luego son tuyas: nunca se sobrescriben. Puedes renombrarlas o fusionarlas en Obsidian, que actualiza los enlaces solo.
 
 ```powershell
