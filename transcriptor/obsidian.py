@@ -143,6 +143,16 @@ def mis_notas_de(ruta: Path) -> str:
     return _FRONTMATTER.sub("", previo).strip()  # nota hecha a mano: se conserva completa
 
 
+def bloque_pendientes(notas: list[dict]) -> str:
+    """Sección de tareas abiertas por grabación (con el formato que entiende la sincronización)."""
+    abiertas = [
+        f"### [[{n['nombre']}|{_DIAS[n['fecha'].weekday()][:3]} {n['fecha']:%d %H:%M} · {n['titulo']}]]\n"
+        + "\n".join(f"- [ ] {x}" for ok, x in n["tareas"] if not ok)
+        for n in notas if any(not ok for ok, _ in n["tareas"])
+    ]
+    return "## Pendientes abiertos\n\n" + ("\n\n".join(abiertas) if abiertas else "Ninguno.")
+
+
 def dia_largo(d: date) -> str:
     return f"{_DIAS[d.weekday()].capitalize()} {d.day} de {_MESES[d.month - 1]} de {d.year}"
 
@@ -175,6 +185,7 @@ class Boveda:
         self.temas = self.raiz / cfg["carpeta_temas"]
         self.diario = self.raiz / cfg.get("carpeta_diario", "Diario")
         self.pendientes = self.raiz / f'{cfg.get("nota_pendientes", "Pendientes")}.md'
+        self.semanas = self.raiz / cfg.get("carpeta_semanas", "Semanas")
 
     @staticmethod
     def _existentes(carpeta: Path) -> list[str]:
@@ -297,7 +308,7 @@ class Boveda:
     def _sincronizar_hechas(self, notas: list[dict]) -> None:
         """Lo marcado [x] en Pendientes o en el diario se marca también en la nota de la grabación."""
         hechas: dict[str, set[str]] = defaultdict(set)
-        indices = [self.pendientes] + (sorted(self.diario.glob("*.md")) if self.diario.is_dir() else [])
+        indices = [self.pendientes] + [r for c in (self.diario, self.semanas) if c.is_dir() for r in sorted(c.glob("*.md"))]
         for indice in indices:
             if indice.exists():
                 for nota, tarea in marcadas_en_indice(indice.read_text(encoding="utf-8")):
@@ -316,6 +327,23 @@ class Boveda:
             self._sincronizar_hechas(notas)
             self._escribir_pendientes(notas)
             self._escribir_diario(notas)
+            self._actualizar_semanas(notas)
+
+    def _actualizar_semanas(self, notas: list[dict]) -> None:
+        """En los resúmenes semanales, solo la lista de pendientes se mantiene al día (sin volver a resumir)."""
+        if not self.semanas.is_dir():
+            return
+        for ruta in self.semanas.glob("*.md"):
+            texto = ruta.read_text(encoding="utf-8")
+            desde = re.search(r"^desde: (\S+)", texto, re.M)
+            hasta = re.search(r"^hasta: (\S+)", texto, re.M)
+            if not (desde and hasta):
+                continue
+            d, h = date.fromisoformat(desde.group(1)), date.fromisoformat(hasta.group(1))
+            de_la_semana = sorted((n for n in notas if d <= n["fecha"].date() <= h), key=lambda n: n["fecha"])
+            nuevo = re.sub(r"^## Pendientes abiertos\n.*?(?=^## )", lambda _: bloque_pendientes(de_la_semana) + "\n\n",
+                           texto, count=1, flags=re.S | re.M)
+            _escribir_si_cambia(ruta, nuevo)
 
     def _escribir_pendientes(self, notas: list[dict]) -> None:
         partes = ["---\ntipo: pendientes\n" + GENERADO + "\n---\n# Pendientes",

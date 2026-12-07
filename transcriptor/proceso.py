@@ -326,6 +326,15 @@ class Procesador:
         self.nota_de_voces()
         return carpetas
 
+    def resumen_semanal(self) -> None:
+        """Genera en Obsidian los resúmenes de las semanas que ya terminaron."""
+        from .semanal import Semanal
+
+        try:
+            Semanal(self).revisar()
+        except Exception:
+            log.exception("No se pudo generar el resumen semanal")
+
     def responder_preguntas(self) -> None:
         """Responde lo escrito en la nota "Preguntas" de Obsidian."""
         from .preguntas import Preguntas

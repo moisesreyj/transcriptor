@@ -135,6 +135,32 @@ def _resumir_claude(t: Transcripcion, cfg: dict, encabezado: str, cliente: anthr
     return texto
 
 
+def chat(cfg: dict, sistema: str, usuario: str, cliente=None, max_tokens: int = 4000,
+         esfuerzo: str = "low") -> str:
+    """Una pregunta suelta al motor configurado (`cfg` = sección "resumen"): Claude u Ollama."""
+    if cfg.get("motor", "claude") == "ollama":
+        from . import resumir_local
+
+        return resumir_local._chat(cfg["ollama"], sistema, usuario)
+    cliente = cliente or anthropic.Anthropic()
+    with cliente.beta.messages.stream(
+        model=cfg["modelo"],
+        max_tokens=max_tokens,
+        system=sistema,
+        output_config={"effort": esfuerzo},
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+        messages=[{"role": "user", "content": usuario}],
+    ) as stream:
+        r = stream.get_final_message()
+    if r.stop_reason == "refusal":
+        raise ErrorResumen("El modelo no quiso responder.")
+    texto = "".join(b.text for b in r.content if b.type == "text").strip()
+    if not texto:
+        raise ErrorResumen(f"Respuesta vacía (stop_reason={r.stop_reason}).")
+    return texto
+
+
 _PROHIBIDOS_NODO = re.compile(r'[()\[\]{}"`]')
 
 

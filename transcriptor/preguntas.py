@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import obsidian
+from .resumir import chat
 
 log = logging.getLogger("transcriptor")
 _cerrojo = threading.Lock()
@@ -86,7 +87,7 @@ class Preguntas:
             if not self.nota.exists():
                 self._escribir("")
                 return 0
-            if time.time() - self.nota.stat().st_mtime < self.espera:
+            if self.espera and time.time() - self.nota.stat().st_mtime < self.espera:
                 return 0  # quizá todavía está escribiendo (o sincronizando desde el celular)
             texto = self.nota.read_text(encoding="utf-8")
             preguntas = preguntas_de(texto)
@@ -161,25 +162,4 @@ class Preguntas:
         return _sin_titulos(texto)
 
     def _chat(self, sistema: str, usuario: str, max_tokens: int) -> str:
-        cfg = self.p.config["resumen"]
-        if cfg.get("motor", "claude") == "ollama":
-            from . import resumir_local
-
-            return resumir_local._chat(cfg["ollama"], sistema, usuario)
-        import anthropic
-
-        cliente = self.p.cliente_claude or anthropic.Anthropic()
-        with cliente.beta.messages.stream(
-            model=cfg["modelo"],
-            max_tokens=max_tokens,
-            system=sistema,
-            output_config={"effort": "low"},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            messages=[{"role": "user", "content": usuario}],
-        ) as stream:
-            r = stream.get_final_message()
-        texto = "".join(b.text for b in r.content if b.type == "text").strip()
-        if not texto:
-            raise RuntimeError(f"Respuesta vacía (stop_reason={r.stop_reason}).")
-        return texto
+        return chat(self.p.config["resumen"], sistema, usuario, self.p.cliente_claude, max_tokens)
