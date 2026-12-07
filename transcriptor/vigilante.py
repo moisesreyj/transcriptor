@@ -149,12 +149,13 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
         log.info("Esperando la grabadora (%s). Conéctala y sus audios nuevos se procesan solos.",
                  ", ".join(cfg_g["nombres"]))
     def indices() -> None:
-        """Obsidian: aplica los nombres de voces y las tareas que el usuario marcó como hechas."""
+        """Obsidian: nombres de voces, tareas marcadas como hechas y preguntas nuevas."""
         try:
             bov = procesador.boveda()
             if bov:
                 procesador.nota_de_voces(aplicar=True)
                 bov.actualizar_indices()
+                procesador.responder_preguntas()
         except Exception:
             log.exception("No se pudieron actualizar Pendientes y el diario de Obsidian")
 
