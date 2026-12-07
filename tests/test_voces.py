@@ -23,6 +23,7 @@ from test_flujo import ApiFalsa  # noqa: E402
 
 from transcriptor import config as mod_config  # noqa: E402
 from transcriptor import hablantes as hb  # noqa: E402
+from transcriptor import obsidian  # noqa: E402
 from transcriptor.proceso import Procesador  # noqa: E402
 from transcriptor.transcribir import Segmento, Transcripcion  # noqa: E402
 
@@ -208,6 +209,64 @@ class PruebasVoces(unittest.TestCase):
         bib.guardar()
         self.assertEqual(cli.main(["--config", str(cfg_yaml), "voces", "--borrar", "Juan"]), 0)
         self.assertEqual(hb.BibliotecaVoces(self.tmp / "salida" / ".voces.json").personas, {})
+
+    def test_nombrar_voces_desde_obsidian(self):
+        from transcriptor import voces_obsidian as vo
+
+        self.cfg["obsidian"].update(activo=True, boveda=str(self.tmp / "boveda"))
+        boveda = self.tmp / "boveda"
+        p0 = self._procesador(VOZ_JUAN, VOZ_ANA)
+        b = p0.biblioteca()
+        b.agregar("Juan Pérez", list(parecida(VOZ_JUAN, 1.5)), "antes/HABLANTE_1")  # parecido, sin confianza
+        b.guardar()
+        d = p0.procesar(self._audio("reunion1.mp3"))
+        nota = boveda / "Voces por nombrar.md"
+        texto = nota.read_text(encoding="utf-8")
+        nota_grabacion = next((boveda / "Grabaciones").glob("*.md")).stem
+        self.assertIn(f"### [[{nota_grabacion}]]", texto)
+        self.assertIn("#### HABLANTE_1", texto)
+        self.assertIn("#### HABLANTE_2", texto)
+        self.assertIn(f"![[Voces/{d.name}/HABLANTE_1.wav]]", texto)
+        self.assertTrue((boveda / "Voces" / d.name / "HABLANTE_1.wav").exists())
+        self.assertIn("Personas conocidas: Juan Pérez", texto)
+        self.assertIn("¿Es **Juan Pérez**?", texto)
+
+        # El usuario escribe en el celular: un nombre conocido sin tildes y uno nuevo
+        r = vo.leer_respuestas(texto)
+        self.assertEqual(r, {})
+        partes = texto.split("#### HABLANTE_2")
+        texto = (partes[0].replace("\nNombre:", "\nNombre: juan perez", 1) + "#### HABLANTE_2"
+                 + partes[1].replace("\nNombre:", "\nNombre: Ana Gómez", 1))
+        nota.write_text(texto, encoding="utf-8")
+        self.assertEqual(vo.leer_respuestas(texto),
+                         {(nota_grabacion, "HABLANTE_1"): "juan perez", (nota_grabacion, "HABLANTE_2"): "Ana Gómez"})
+
+        p0.nota_de_voces(aplicar=True)
+        info = hb.leer_info(d)
+        self.assertEqual(hb.nombres_a_mostrar(info), {"HABLANTE_1": "Juan Pérez", "HABLANTE_2": "Ana Gómez"})
+        self.assertEqual(sorted(p0.biblioteca().personas), ["Ana Gómez", "Juan Pérez"])
+        self.assertIn("No hay voces por nombrar.", nota.read_text(encoding="utf-8"))
+        self.assertFalse(any((boveda / "Voces").rglob("*.wav")))  # los audios ya no hacen falta
+        self.assertIn("Juan Pérez", (d / "transcripcion.txt").read_text(encoding="utf-8"))
+
+        # Ana estaba repetida con otro nombre: se unen
+        ficha = boveda / "Personas" / "Ana Gómez.md"
+        ficha.parent.mkdir(exist_ok=True)
+        ficha.write_text(obsidian.Boveda._ficha("Ana Gómez", "persona"), encoding="utf-8")
+        self.assertEqual(p0.unir_personas("Ana Gómez", "Ana"), [d])
+        self.assertEqual(hb.nombres_a_mostrar(hb.leer_info(d))["HABLANTE_2"], "Ana")
+        self.assertEqual(sorted(p0.biblioteca().personas), ["Ana", "Juan Pérez"])
+        self.assertIn("Ana [00:02]:", (d / "transcripcion.txt").read_text(encoding="utf-8"))
+        self.assertFalse(ficha.exists())  # la ficha creada por la app se quita
+
+    def test_leer_respuestas(self):
+        from transcriptor import voces_obsidian as vo
+
+        texto = "\n".join([
+            "### [[Nota A]]", "", "#### HABLANTE_1 · 1 intervención", "Nombre: -", "",
+            "#### HABLANTE_2 · x", "Nombre:", "", "## Mis notas", "", "#### HABLANTE_3", "Nombre: Nadie",
+        ])
+        self.assertEqual(vo.leer_respuestas(texto), {("Nota A", "HABLANTE_1"): "-"})
 
 
 class PruebasPyannoteReal(unittest.TestCase):

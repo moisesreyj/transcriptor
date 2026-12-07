@@ -193,16 +193,25 @@ class Boveda:
                           + "; ".join(personas))
         return "\n".join(partes)
 
+    @staticmethod
+    def _ficha(nombre: str, tipo: str) -> str:
+        return (f"---\ntipo: {tipo}\n---\n# {nombre}\n\n"
+                "Las grabaciones relacionadas aparecen en el panel **Enlaces entrantes** (backlinks).\n")
+
     def _crear_ficha(self, carpeta: Path, nombre: str, tipo: str) -> None:
         ruta = carpeta / f"{nombre}.md"
         if ruta.exists():
             return  # nunca se sobrescribe: es del usuario
         carpeta.mkdir(parents=True, exist_ok=True)
-        ruta.write_text(
-            f"---\ntipo: {tipo}\n---\n# {nombre}\n\n"
-            "Las grabaciones relacionadas aparecen en el panel **Enlaces entrantes** (backlinks).\n",
-            encoding="utf-8",
-        )
+        ruta.write_text(self._ficha(nombre, tipo), encoding="utf-8")
+
+    def quitar_ficha_sin_tocar(self, carpeta: Path, nombre: str, tipo: str) -> bool:
+        """Borra la ficha solo si sigue tal como la creó la app (si el usuario escribió algo, se queda)."""
+        ruta = carpeta / f"{nombre}.md"
+        if ruta.exists() and ruta.read_text(encoding="utf-8") == self._ficha(nombre, tipo):
+            ruta.unlink()
+            return True
+        return False
 
     def escribir(self, carpeta: Path, markdown: str, t: Transcripcion | None, origen: str = "") -> Path:
         """Crea o actualiza la nota de la grabación de `carpeta` (carpeta de salida). Devuelve su ruta."""
