@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+import threading
+from collections import defaultdict
+from datetime import date, datetime
 from pathlib import Path
 
 from . import salida
@@ -14,6 +16,14 @@ from .resumir import _mmss
 from .transcribir import Transcripcion
 
 MIS_NOTAS = "## Mis notas"
+TAREAS = "## Tareas y pendientes"
+GENERADO = "generado: transcriptor"
+_TAREA = re.compile(r"^\s*[-*] \[([ xX])\] (.+?)\s*$")
+_FRONTMATTER = re.compile(r"\A---\n.*?\n---\n", re.S)
+_DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+_MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+          "septiembre", "octubre", "noviembre", "diciembre"]
+_cerrojo_indices = threading.Lock()
 _INVALIDOS = re.compile(r'[\\/:*?"<>|#^\[\]]')
 _VACIOS = {"", "ninguna", "ninguno", "n/a", "no aplica", "-"}
 
@@ -86,6 +96,63 @@ def enlazar(markdown: str, nombres: list[str]) -> str:
     return "\n".join(lineas)
 
 
+def tareas_de(texto: str) -> list[tuple[bool, str]]:
+    """Casillas (hecha, texto) de las secciones "Tareas y pendientes" y "Mis notas" de una nota."""
+    res, dentro = [], False
+    for linea in texto.splitlines():
+        if linea.startswith("## "):
+            dentro = linea.strip() in (TAREAS, MIS_NOTAS)
+        elif dentro and (m := _TAREA.match(linea)):
+            res.append((m.group(1) != " ", m.group(2)))
+    return res
+
+
+def marcar_hechas(texto: str, hechas: set[str]) -> str:
+    """Marca [x] en la nota las tareas cuyo texto está en `hechas`."""
+    lineas, dentro = [], False
+    for linea in texto.split("\n"):
+        if linea.startswith("## "):
+            dentro = linea.strip() in (TAREAS, MIS_NOTAS)
+        elif dentro and (m := _TAREA.match(linea)) and m.group(1) == " " and m.group(2) in hechas:
+            linea = linea.replace("[ ]", "[x]", 1)
+        lineas.append(linea)
+    return "\n".join(lineas)
+
+
+def marcadas_en_indice(texto: str) -> list[tuple[str, str]]:
+    """(nota, tarea) marcadas como hechas en Pendientes o en una nota diaria."""
+    res, nota = [], None
+    for linea in texto.splitlines():
+        if linea.startswith("#"):
+            m = re.search(r"\[\[([^\]|#]+)", linea) if linea.startswith("### ") else None
+            nota = m.group(1) if m else None
+        elif nota and (m := _TAREA.match(linea)) and m.group(1) != " ":
+            res.append((nota, m.group(2)))
+    return res
+
+
+def mis_notas_de(ruta: Path) -> str:
+    """Lo que el usuario escribió en un archivo que se va a regenerar."""
+    if not ruta.exists():
+        return ""
+    previo = ruta.read_text(encoding="utf-8")
+    if f"\n{MIS_NOTAS}\n" in previo:
+        return previo.split(f"\n{MIS_NOTAS}\n", 1)[1].strip()
+    if previo.rstrip().endswith(MIS_NOTAS) or GENERADO in previo:
+        return ""
+    return _FRONTMATTER.sub("", previo).strip()  # nota hecha a mano: se conserva completa
+
+
+def dia_largo(d: date) -> str:
+    return f"{_DIAS[d.weekday()].capitalize()} {d.day} de {_MESES[d.month - 1]} de {d.year}"
+
+
+def _escribir_si_cambia(ruta: Path, contenido: str) -> None:
+    if not ruta.exists() or ruta.read_text(encoding="utf-8") != contenido:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_text(contenido, encoding="utf-8")
+
+
 def _fecha(carpeta: Path) -> datetime:
     try:
         return datetime.strptime(carpeta.name[:15], "%Y-%m-%d_%H%M")
@@ -106,6 +173,8 @@ class Boveda:
         self.notas = self.raiz / cfg["carpeta_notas"]
         self.personas = self.raiz / cfg["carpeta_personas"]
         self.temas = self.raiz / cfg["carpeta_temas"]
+        self.diario = self.raiz / cfg.get("carpeta_diario", "Diario")
+        self.pendientes = self.raiz / f'{cfg.get("nota_pendientes", "Pendientes")}.md'
 
     @staticmethod
     def _existentes(carpeta: Path) -> list[str]:
@@ -161,9 +230,10 @@ class Boveda:
             ruta = self.notas / f"{nombre} ({n}).md"
             n += 1
 
-        mis_notas = ""
+        mis_notas, hechas = "", set()
         if anterior and anterior.exists():
             previo = anterior.read_text(encoding="utf-8")
+            hechas = {x for ok, x in tareas_de(previo) if ok}
             if f"\n{MIS_NOTAS}\n" in previo:
                 mis_notas = previo.split(f"\n{MIS_NOTAS}\n", 1)[1].strip()
 
@@ -183,7 +253,7 @@ class Boveda:
         partes.append(f"{MIS_NOTAS}\n\n{mis_notas}".rstrip())
 
         self.notas.mkdir(parents=True, exist_ok=True)
-        ruta.write_text("\n\n".join(partes) + "\n", encoding="utf-8")
+        ruta.write_text(marcar_hechas("\n\n".join(partes) + "\n", hechas), encoding="utf-8")
         if anterior and anterior.exists() and anterior != ruta:
             anterior.unlink()
         registro.write_text(
@@ -194,4 +264,97 @@ class Boveda:
             self._crear_ficha(self.personas, p, "persona")
         for x in temas:
             self._crear_ficha(self.temas, x, "tema")
+        self.actualizar_indices()
         return ruta
+
+    # --- Pendientes y notas diarias ---
+    def _leer_notas(self) -> list[dict]:
+        notas = []
+        for ruta in self.notas.glob("*.md") if self.notas.is_dir() else []:
+            texto = ruta.read_text(encoding="utf-8")
+            m = re.search(r"^fecha: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})", texto, re.M)
+            try:
+                fecha = datetime.fromisoformat(m.group(1)) if m else datetime.strptime(ruta.stem[:15], "%Y-%m-%d %H%M")
+            except ValueError:
+                fecha = datetime.fromtimestamp(ruta.stat().st_mtime)
+            titulo = next((l[2:].strip() for l in _FRONTMATTER.sub("", texto).splitlines() if l.startswith("# ")),
+                          ruta.stem)
+            dur = re.search(r'^duracion: "?([^"\n]+)', texto, re.M)
+            notas.append({"ruta": ruta, "nombre": ruta.stem, "texto": texto, "fecha": fecha,
+                          "titulo": titulo, "duracion": dur.group(1) if dur else "",
+                          "tareas": tareas_de(texto)})
+        return sorted(notas, key=lambda n: (n["fecha"], n["nombre"]), reverse=True)
+
+    def _sincronizar_hechas(self, notas: list[dict]) -> None:
+        """Lo marcado [x] en Pendientes o en el diario se marca también en la nota de la grabación."""
+        hechas: dict[str, set[str]] = defaultdict(set)
+        indices = [self.pendientes] + (sorted(self.diario.glob("*.md")) if self.diario.is_dir() else [])
+        for indice in indices:
+            if indice.exists():
+                for nota, tarea in marcadas_en_indice(indice.read_text(encoding="utf-8")):
+                    hechas[nota].add(tarea)
+        for n in notas:
+            if hechas.get(n["nombre"]):
+                nuevo = marcar_hechas(n["texto"], hechas[n["nombre"]])
+                if nuevo != n["texto"]:
+                    n["ruta"].write_text(nuevo, encoding="utf-8")
+                    n["texto"], n["tareas"] = nuevo, tareas_de(nuevo)
+
+    def actualizar_indices(self) -> None:
+        """Regenera la nota de Pendientes y las notas diarias a partir de las grabaciones."""
+        with _cerrojo_indices:
+            notas = self._leer_notas()
+            self._sincronizar_hechas(notas)
+            self._escribir_pendientes(notas)
+            self._escribir_diario(notas)
+
+    def _escribir_pendientes(self, notas: list[dict]) -> None:
+        partes = ["---\ntipo: pendientes\n" + GENERADO + "\n---\n# Pendientes",
+                  "Se actualiza solo. Marca una tarea como hecha aquí, en la nota diaria o en la grabación: "
+                  "en menos de un minuto queda hecha en todas partes y sale de esta lista."]
+        abiertas = 0
+        for n in notas:
+            tareas = [x for ok, x in n["tareas"] if not ok]
+            if tareas:
+                abiertas += len(tareas)
+                partes.append(f"### [[{n['nombre']}|{n['fecha']:%Y-%m-%d %H:%M} · {n['titulo']}]]\n"
+                              + "\n".join(f"- [ ] {x}" for x in tareas))
+        if not abiertas:
+            partes.append("No hay pendientes abiertos.")
+        partes.append(f"{MIS_NOTAS}\n\n{mis_notas_de(self.pendientes)}".rstrip())
+        _escribir_si_cambia(self.pendientes, "\n\n".join(partes) + "\n")
+
+    def _escribir_diario(self, notas: list[dict]) -> None:
+        por_dia: dict[date, list[dict]] = defaultdict(list)
+        for n in notas:
+            por_dia[n["fecha"].date()].append(n)
+        if self.diario.is_dir():  # días que ya tenían nota diaria, aunque se haya borrado la grabación
+            for ruta in self.diario.glob("*.md"):
+                try:
+                    por_dia.setdefault(date.fromisoformat(ruta.stem), [])
+                except ValueError:
+                    pass
+        dias = sorted(por_dia)
+        for i, dia in enumerate(dias):
+            ruta = self.diario / f"{dia.isoformat()}.md"
+            navegacion = " · ".join(x for x in (
+                f"[[{dias[i - 1].isoformat()}|← {dias[i - 1].isoformat()}]]" if i > 0 else "",
+                f"[[{dias[i + 1].isoformat()}|{dias[i + 1].isoformat()} →]]" if i + 1 < len(dias) else "",
+            ) if x)
+            partes = [f"---\ntipo: diario\nfecha: {dia.isoformat()}\n{GENERADO}\ntags:\n  - diario\n---\n"
+                      f"# {dia_largo(dia)}"]
+            if navegacion:
+                partes.append(navegacion)
+            grabaciones = ["## Grabaciones"]
+            for n in sorted(por_dia[dia], key=lambda n: n["fecha"]):
+                bloque = f"### [[{n['nombre']}|{n['fecha']:%H:%M} · {n['titulo']}]]"
+                if n["duracion"]:
+                    bloque += f" ({n['duracion']})"
+                if n["tareas"]:
+                    bloque += "\n" + "\n".join(f"- [{'x' if ok else ' '}] {x}" for ok, x in n["tareas"])
+                grabaciones.append(bloque)
+            if len(grabaciones) == 1:
+                grabaciones.append("Sin grabaciones.")
+            partes.append("\n\n".join(grabaciones))
+            partes.append(f"{MIS_NOTAS}\n\n{mis_notas_de(ruta)}".rstrip())
+            _escribir_si_cambia(ruta, "\n\n".join(partes) + "\n")

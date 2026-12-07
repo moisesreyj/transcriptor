@@ -128,6 +128,13 @@ Cada nota tiene:
 - La transcripción completa en un bloque plegable, para que también se pueda buscar.
 - Una sección **`## Mis notas`** al final. Lo que escribas ahí **se conserva** si el resumen se regenera (por ejemplo, al etiquetar voces). El resto de la nota se reescribe.
 
+Además, la app mantiene dos tipos de nota que se regeneran solos:
+
+- **`Pendientes.md`**: todas las tareas abiertas de todas las grabaciones, agrupadas por grabación, de la más reciente a la más antigua.
+- **`Diario/AAAA-MM-DD.md`**: una nota por día con sus grabaciones (hora, título, duración) y sus tareas, con enlaces al día anterior y al siguiente.
+
+Si marcas una tarea como hecha (`[x]`) en Pendientes, en el diario o en la grabación, en menos de un minuto queda hecha en la nota de la grabación y sale de Pendientes. También cuentan las casillas que agregues en `## Mis notas` de una grabación. Lo que escribas en `## Mis notas` de Pendientes o del diario se conserva. Si ya tenías una nota diaria escrita a mano, su contenido pasa a `## Mis notas`.
+
 Claude propone las personas y los temas de cada grabación. La app le pasa los temas y las personas que ya existen en la bóveda para que **reutilice los mismos nombres** y no aparezcan "Presupuesto" y "Presupuestos" como temas distintos. Las fichas de `Personas/` y `Temas/` se crean una sola vez y luego son tuyas: nunca se sobrescriben. Puedes renombrarlas o fusionarlas en Obsidian, que actualiza los enlaces solo.
 
 ```powershell

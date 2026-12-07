@@ -74,6 +74,8 @@ obsidian:
   carpeta_notas: Grabaciones   # una nota por grabación
   carpeta_personas: Personas   # una ficha por persona (no se sobrescribe)
   carpeta_temas: Temas         # una ficha por tema (no se sobrescribe)
+  carpeta_diario: Diario       # una nota por día con sus grabaciones y tareas
+  nota_pendientes: Pendientes  # todas las tareas abiertas en una sola nota
   incluir_transcripcion: true  # la transcripción completa, plegada al final de la nota
 
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo

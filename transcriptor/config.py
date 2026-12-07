@@ -63,6 +63,8 @@ POR_DEFECTO: dict[str, Any] = {
         "carpeta_notas": "Grabaciones",
         "carpeta_personas": "Personas",
         "carpeta_temas": "Temas",
+        "carpeta_diario": "Diario",
+        "nota_pendientes": "Pendientes",
         "incluir_transcripcion": True,
     },
     "espera_archivo_estable": 5,

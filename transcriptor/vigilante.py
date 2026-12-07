@@ -148,8 +148,18 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
         ).start()
         log.info("Esperando la grabadora (%s). Conéctala y sus audios nuevos se procesan solos.",
                  ", ".join(cfg_g["nombres"]))
+    def indices() -> None:
+        """Pendientes y diario de Obsidian: recoge las tareas que el usuario marcó como hechas."""
+        try:
+            bov = procesador.boveda()
+            if bov:
+                bov.actualizar_indices()
+        except Exception:
+            log.exception("No se pudieron actualizar Pendientes y el diario de Obsidian")
+
     cada = config.get("revision_periodica", 60)
     ultima = time.time()
+    indices()
     try:
         while not detener.wait(1):
             if not observador.is_alive():
@@ -158,6 +168,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
             if time.time() - ultima >= cada:
                 ultima = time.time()
                 revisar()
+                indices()
     except KeyboardInterrupt:
         log.info("Deteniendo...")
     finally:

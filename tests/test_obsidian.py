@@ -200,6 +200,53 @@ class PruebasObsidian(unittest.TestCase):
         p.a_obsidian(destino)  # p. ej. desde el comando "obsidian", que no sabe el nombre del audio
         self.assertIn('origen: "clase.mp3"', self.nota()[1])
 
+    def test_pendientes_y_diario(self):
+        p, destino, _ = self.procesar()
+        ruta, texto = self.nota()
+        tarea = "Leer el Código Sustantivo del Trabajo (Juan, viernes)"
+        pend = (self.boveda / "Pendientes.md").read_text(encoding="utf-8")
+        self.assertIn(f"### [[{ruta.stem}|", pend)
+        self.assertIn(f"- [ ] {tarea}", pend)
+        dia = ruta.stem[:10]
+        diario = self.boveda / "Diario" / f"{dia}.md"
+        d = diario.read_text(encoding="utf-8")
+        self.assertIn(f"### [[{ruta.stem}|", d)
+        self.assertIn("(00:08)", d)
+        self.assertIn(f"- [ ] {tarea}", d)
+        self.assertTrue(d.rstrip().endswith("## Mis notas"))
+
+        # El usuario la marca hecha en Pendientes y escribe en el diario
+        (self.boveda / "Pendientes.md").write_text(pend.replace("- [ ]", "- [x]"), encoding="utf-8")
+        diario.write_text(d.rstrip() + "\n\nLlamar a Ana.\n", encoding="utf-8")
+        obsidian.Boveda(self.cfg["obsidian"]).actualizar_indices()
+        self.assertIn(f"- [x] {tarea}", ruta.read_text(encoding="utf-8"))  # pasó a la nota de origen
+        pend = (self.boveda / "Pendientes.md").read_text(encoding="utf-8")
+        self.assertNotIn(tarea, pend)
+        self.assertIn("No hay pendientes abiertos.", pend)
+        d = diario.read_text(encoding="utf-8")
+        self.assertIn(f"- [x] {tarea}", d)
+        self.assertTrue(d.rstrip().endswith("## Mis notas\n\nLlamar a Ana."))
+
+        # Reescribir la nota (p. ej. al regenerar el resumen) no reabre la tarea
+        p.a_obsidian(destino)
+        self.assertIn(f"- [x] {tarea}", self.nota()[1])
+
+    def test_diario_respeta_nota_hecha_a_mano(self):
+        diario = self.boveda / "Diario"
+        diario.mkdir(parents=True)
+        self.procesar()
+        ruta, _ = self.nota()
+        hecha_a_mano = diario / f"{ruta.stem[:10]}.md"
+        hecha_a_mano.write_text("---\ntags: [x]\n---\nIdeas sueltas.\n", encoding="utf-8")
+        obsidian.Boveda(self.cfg["obsidian"]).actualizar_indices()
+        d = hecha_a_mano.read_text(encoding="utf-8")
+        self.assertIn("## Grabaciones", d)
+        self.assertTrue(d.rstrip().endswith("## Mis notas\n\nIdeas sueltas."))
+
+    def test_dia_largo(self):
+        from datetime import date
+        self.assertEqual(obsidian.dia_largo(date(2026, 12, 6)), "Domingo 6 de diciembre de 2026")
+
 
 if __name__ == "__main__":
     unittest.main()
