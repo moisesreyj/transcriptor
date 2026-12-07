@@ -18,6 +18,20 @@ from .transcribir import Transcripcion, crear_motor
 
 log = logging.getLogger("transcriptor")
 
+# Grabadora Sony: "261206_1151.mp3" = 2026-12-06 11:51. Sirve cuando la copia no conserva la fecha
+# del archivo (la app de Android copia con la fecha de hoy).
+_NOMBRE_SONY = re.compile(r"^(\d{2})(\d{2})(\d{2})_(\d{2})(\d{2})(?!\d)")
+
+
+def fecha_grabacion(ruta: Path) -> datetime:
+    m = _NOMBRE_SONY.match(ruta.stem)
+    if m:
+        try:
+            return datetime(2000 + int(m[1]), int(m[2]), int(m[3]), int(m[4]), int(m[5]))
+        except ValueError:
+            pass
+    return datetime.fromtimestamp(ruta.stat().st_mtime)
+
 
 class Procesador:
     def __init__(self, config: dict, motor=None, cliente_claude=None, diarizador=None, cargar_audio=None):
@@ -68,10 +82,22 @@ class Procesador:
         return f"{ruta.name}|{st.st_size}|{int(st.st_mtime)}"
 
     def ya_procesado(self, ruta: Path) -> bool:
-        return self._clave(ruta) in self._estado()
+        estado = self._estado()
+        if self._clave(ruta) in estado:
+            return True
+        m = _NOMBRE_SONY.match(ruta.stem)
+        if m:
+            # La misma grabación pudo llegar por el celular y por el USB del PC, con otra fecha de archivo
+            # o con otro nombre ("261206_1151 (1).mp3"): la marca de tiempo y el tamaño la identifican
+            tam = str(ruta.stat().st_size)
+            for clave in estado:
+                nombre, _, resto = clave.partition("|")
+                if nombre.startswith(m.group(0)) and resto.split("|")[0] == tam:
+                    return True
+        return False
 
     def carpeta_para(self, ruta: Path) -> Path:
-        fecha = datetime.fromtimestamp(ruta.stat().st_mtime).strftime("%Y-%m-%d_%H%M")
+        fecha = fecha_grabacion(ruta).strftime("%Y-%m-%d_%H%M")
         # Nombres del celular como "lunes, 1 h 09 min a. m..m4a": espacios raros y punto final,
         # que Windows quita en silencio de los nombres de carpeta
         nombre = re.sub(r"\s+", " ", ruta.stem).strip(" .") or "audio"

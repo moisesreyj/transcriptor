@@ -89,6 +89,23 @@ Para cuando no tienes la grabadora a mano, no hace falta una app propia:
 2. Instala **Syncthing** en el celular y en el PC, y sincroniza la carpeta de grabaciones del celular con una subcarpeta de `carpeta_entrada` (p. ej. `entrada\celular`). En el celular, ponla como *"Solo enviar"*.
 3. Con `vigilar` corriendo, cada grabación que termines llega al PC y se procesa sola.
 
+## App de Android: grabadora por OTG
+
+La app (`android/`) copia las grabaciones de la Sony al celular cuando la conectas con un adaptador OTG. Syncthing las envía al PC y aquí se procesan solas.
+
+1. Compila e instala el APK:
+
+   ```powershell
+   cd android
+   .\gradlew.bat assembleDebug    # requiere JDK 17 y el SDK de Android (local.properties: sdk.dir=...)
+   ```
+
+   El APK queda en `android\app\build\outputs\apk\debug\`. Pásalo al celular y ábrelo.
+2. En la app (una sola vez): **Elegir carpeta de destino**, una carpeta del celular que Syncthing envíe al PC. Luego conecta la grabadora, toca **Agregar grabadora** y elige su carpeta `REC_FILE` (y la de la microSD, en `PRIVATE/SONY/REC_FILE`, si la usas).
+3. Al conectar la grabadora, Android ofrece abrir la app (marca *Usar siempre*). La app copia lo nuevo y avisa cuándo desconectar.
+
+Android no conserva la fecha original al copiar, así que el PC toma la fecha del nombre del archivo de Sony (`261206_2102` = 6 dic 2026, 21:02). Si una grabación llega por el celular y también por el USB del PC, se procesa una sola vez.
+
 ## Segundo cerebro en Obsidian
 
 Cada grabación se vuelve una **nota de Obsidian** enlazada a las **personas** y los **temas** de los que habla. Con el tiempo, las notas se conectan solas: abres la ficha de una persona o un tema y ves todas las grabaciones relacionadas.
