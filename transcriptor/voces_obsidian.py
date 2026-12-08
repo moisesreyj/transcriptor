@@ -26,6 +26,15 @@ _cerrojo = threading.RLock()
 _SI = {"si", "sí", "ok", "s", "yes", "correcto", "es"}
 _VOZ = re.compile(r"^#### (HABLANTE_\d+)\b")
 _NOMBRE = re.compile(r"^\s*\**Nombre\**\s*:\**\s*(.*?)\s*$", re.I)
+_UNIR = re.compile(r"^\s*[-*]?\s*\**Unir\**\s*:\**\s*(.+?)\s*(?:->|→|=>|>)\s*(.+?)\s*$", re.I)
+UNIR = "## Unir personas"
+MAX_HECHAS = 5
+
+
+def leer_uniones(texto: str) -> list[tuple[str, str]]:
+    """[(viejo, nuevo)] de las líneas "Unir: viejo -> nuevo" de la nota."""
+    return [(m.group(1).strip(" *[]"), m.group(2).strip(" *[]")) for linea in texto.splitlines()
+            if (m := _UNIR.match(linea))]
 
 
 def _clave(texto: str) -> str:
@@ -80,7 +89,50 @@ class VocesObsidian:
             return
         with _cerrojo:
             self._aplicar()
+            self._unir()
             self.escribir()
+
+    @property
+    def _ruta_uniones(self) -> Path:
+        return self.p.salida / ".uniones.json"
+
+    def _hechas(self) -> list[str]:
+        try:
+            return json.loads(self._ruta_uniones.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+
+    def _unir(self) -> None:
+        """Aplica las líneas "Unir: viejo -> nuevo" (la misma persona con dos nombres)."""
+        if not self.nota.exists():
+            return
+        uniones = leer_uniones(self.nota.read_text(encoding="utf-8"))
+        if not uniones:
+            return
+        hechas = self._hechas()
+        for viejo, nuevo in uniones:
+            conocidas = {_clave(n): n for n in self.p.biblioteca().personas}
+            for c in self.p.salida.iterdir() if self.p.salida.exists() else []:
+                info = hb.leer_info(c) if c.is_dir() else None
+                for h in (info or {}).get("hablantes", {}).values():
+                    if h.get("nombre"):
+                        conocidas.setdefault(_clave(h["nombre"]), h["nombre"])
+            original = conocidas.get(_clave(viejo))
+            destino = conocidas.get(_clave(nuevo)) or obsidian.nombre_valido(nuevo)
+            if not original:
+                hechas.append(f"⚠️ No hay nadie llamado «{viejo}».")
+            elif not destino or original == destino:
+                hechas.append(f"⚠️ «{viejo}» y «{nuevo}» ya son la misma persona.")
+            else:
+                try:
+                    carpetas = self.p.unir_personas(original, destino)
+                    hechas.append(f"✅ {original} → {destino} ({len(carpetas)} grabación(es)).")
+                    log.info("Personas unidas desde Obsidian: %s → %s", original, destino)
+                except Exception as e:
+                    log.exception("No se pudo unir %s con %s", original, destino)
+                    hechas.append(f"⚠️ No se pudo unir «{viejo}» con «{nuevo}»: {e}")
+        self._ruta_uniones.parent.mkdir(parents=True, exist_ok=True)
+        self._ruta_uniones.write_text(json.dumps(hechas[-MAX_HECHAS:], ensure_ascii=False), encoding="utf-8")
 
     def _aplicar(self) -> None:
         if not self.nota.exists():
@@ -166,6 +218,13 @@ class VocesObsidian:
             partes.append("\n\n".join(bloque))
         if not carpetas:
             partes.append("No hay voces por nombrar.")
+        unir = [UNIR, "¿Alguien quedó con dos nombres? Escribe abajo, p. ej. **Unir: Juan -> Juan Pérez**. "
+                      "En menos de un minuto quedan como una sola persona: voz, grabaciones, resúmenes y fichas.",
+                "Unir: "]
+        hechas = self._hechas()
+        if hechas:
+            unir.append("Últimas uniones:\n" + "\n".join(f"- {h}" for h in reversed(hechas)))
+        partes.append("\n\n".join(unir))
         partes.append(f"{obsidian.MIS_NOTAS}\n\n{obsidian.mis_notas_de(self.nota)}".rstrip())
         obsidian._escribir_si_cambia(self.nota, "\n\n".join(partes) + "\n")
 

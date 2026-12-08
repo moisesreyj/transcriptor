@@ -259,6 +259,20 @@ class PruebasVoces(unittest.TestCase):
         self.assertIn("Ana [00:02]:", (d / "transcripcion.txt").read_text(encoding="utf-8"))
         self.assertFalse(ficha.exists())  # la ficha creada por la app se quita
 
+        # Unir desde el celular: una línea en la nota (sin tildes, con flecha)
+        texto = nota.read_text(encoding="utf-8")
+        self.assertIn("## Unir personas", texto)
+        self.assertEqual(vo.leer_uniones(texto), [])
+        texto = texto.replace("\nUnir: \n", "\nUnir: juan perez -> Juan\nUnir: Nadie → Otro\n", 1)
+        nota.write_text(texto, encoding="utf-8")
+        self.assertEqual(vo.leer_uniones(texto), [("juan perez", "Juan"), ("Nadie", "Otro")])
+        p0.nota_de_voces(aplicar=True)
+        self.assertEqual(hb.nombres_a_mostrar(hb.leer_info(d))["HABLANTE_1"], "Juan")
+        self.assertEqual(sorted(p0.biblioteca().personas), ["Ana", "Juan"])
+        texto = nota.read_text(encoding="utf-8")
+        self.assertEqual(vo.leer_uniones(texto), [])  # las líneas ya aplicadas desaparecen
+        self.assertIn("- ⚠️ No hay nadie llamado «Nadie».\n- ✅ Juan Pérez → Juan (1 grabación(es)).", texto)
+
     def test_leer_respuestas(self):
         from transcriptor import voces_obsidian as vo
 

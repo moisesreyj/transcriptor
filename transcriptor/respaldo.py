@@ -17,11 +17,14 @@ import threading
 import time
 from pathlib import Path
 
+from .avisos import Alertas
+
 log = logging.getLogger("transcriptor")
 HORA = 3600
 REINTENTO = HORA  # tras un fallo, se vuelve a intentar a la hora
 NO_EXISTE = 10    # código de salida de restic cuando el repositorio no existe
 INCOMPLETO = 3    # restic respaldó, pero no pudo leer algunos archivos
+ALERTA_TRAS_HORAS = 48  # se avisa al celular si pasan 2 días sin un respaldo bueno
 EXCLUIR = ["*.lock", ".trash", "~syncthing~*", "*.tmp", "*.partial"]
 
 
@@ -148,8 +151,14 @@ class Respaldo:
         except Exception as e:
             self._guardar_estado(intento=ahora, error=str(e))
             log.error("Respaldo: %s (se reintenta en %d min)", e, REINTENTO // 60)
+            ultimo = self._estado().get("ultimo", 0)
+            if ahora - ultimo >= ALERTA_TRAS_HORAS * HORA:
+                cuando = time.strftime("%Y-%m-%d %H:%M", time.localtime(ultimo)) if ultimo else "nunca"
+                Alertas(self.config).alertar("respaldo", "⚠️ El respaldo no se está haciendo",
+                                             f"Último respaldo bueno: {cuando}. Error: {str(e)[:200]}", ahora=ahora)
             return False
         self._guardar_estado(ultimo=ahora, intento=0, error="")
+        Alertas(self.config).resolver("respaldo", "✅ El respaldo volvió a funcionar")
         return True
 
     def en_segundo_plano(self) -> None:

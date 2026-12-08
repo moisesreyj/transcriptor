@@ -381,6 +381,15 @@ class Procesador:
         except Exception:
             log.exception("No se pudo revisar la nota de preguntas de Obsidian")
 
+    def buscar_en_grabaciones(self) -> None:
+        """Hace las búsquedas escritas en la nota "Buscar" de Obsidian."""
+        from .buscar import Buscar
+
+        try:
+            Buscar(self).revisar()
+        except Exception:
+            log.exception("No se pudo revisar la nota de búsqueda de Obsidian")
+
     def nota_de_voces(self, aplicar: bool = False) -> None:
         """Nota "Voces por nombrar" de Obsidian. Con `aplicar`, antes usa los nombres escritos en ella."""
         from .voces_obsidian import VocesObsidian

@@ -60,6 +60,9 @@ def main(argv: list[str] | None = None) -> int:
     pr = sub.add_parser("preguntar", help="pregúntale algo a tu segundo cerebro (las notas de Obsidian)")
     pr.add_argument("pregunta", nargs="+")
 
+    bu = sub.add_parser("buscar", help="lista los momentos de tus grabaciones donde se dijeron unas palabras")
+    bu.add_argument("palabras", nargs="+")
+
     se = sub.add_parser("semana", help="genera ya el resumen de una semana en Obsidian")
     se.add_argument("fecha", nargs="?", help="un día de esa semana, AAAA-MM-DD (por defecto: hoy)")
 
@@ -212,6 +215,16 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         ruta = sem.generar(date.fromisoformat(args.fecha) if args.fecha else date.today())
         print(f"Resumen semanal → {ruta}" if ruta else "Esa semana no tiene grabaciones.")
+        return 0
+
+    if args.comando == "buscar":
+        from .buscar import Buscar
+
+        consulta = " ".join(args.palabras)
+        lineas, total = Buscar(procesador).buscar(consulta)
+        print(f"{total} momento(s) con «{consulta}»" + (f" (los {len(lineas)} más recientes):" if total > len(lineas) else ":"))
+        for linea in lineas:
+            print(linea.replace("**", ""))
         return 0
 
     if args.comando == "preguntar":
