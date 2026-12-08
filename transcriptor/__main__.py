@@ -11,6 +11,7 @@
     python -m transcriptor obsidian                     # pasar lo ya procesado a la bóveda de Obsidian
     python -m transcriptor preguntar "¿Qué quedé de hacer esta semana?"
     python -m transcriptor semana                       # resumen de esta semana (sin esperar al domingo)
+    python -m transcriptor fichas "MAMÁ"                # rehacer ya la ficha de una persona
     python -m transcriptor voces                        # ver personas guardadas
     python -m transcriptor voces --borrar "Juan"        # borrar la huella de voz de alguien
     python -m transcriptor voces --unir "JUAN" "Juan Pérez"   # misma persona con dos nombres
@@ -61,6 +62,9 @@ def main(argv: list[str] | None = None) -> int:
 
     se = sub.add_parser("semana", help="genera ya el resumen de una semana en Obsidian")
     se.add_argument("fecha", nargs="?", help="un día de esa semana, AAAA-MM-DD (por defecto: hoy)")
+
+    fi = sub.add_parser("fichas", help="rehace las fichas de personas en Obsidian")
+    fi.add_argument("nombres", nargs="*", help="personas (por defecto: las que tienen grabaciones nuevas)")
 
     ob = sub.add_parser("obsidian", help="pasa a la bóveda de Obsidian las grabaciones ya procesadas")
     ob.add_argument("carpetas", nargs="*", type=Path, help="carpetas de salida (por defecto: todas)")
@@ -174,6 +178,22 @@ def main(argv: list[str] | None = None) -> int:
                 logging.error("Falló %s: %s", carpeta.name, e)
                 errores += 1
         return 1 if errores else 0
+
+    if args.comando == "fichas":
+        from .fichas import Fichas
+
+        fichas = Fichas(procesador)
+        if fichas.bov is None:
+            print("Activa la bóveda en config.yaml: obsidian.activo: true y obsidian.boveda: ...")
+            return 1
+        if args.nombres:
+            for nombre in args.nombres:
+                ruta = fichas.generar(nombre)
+                print(f"Ficha → {ruta}" if ruta else f"{nombre}: no aparece en ninguna grabación.")
+        else:
+            hechas = fichas.revisar()
+            print(f"Fichas actualizadas: {', '.join(hechas) if hechas else 'ninguna (todas al día)'}")
+        return 0
 
     if args.comando == "semana":
         from datetime import date

@@ -335,6 +335,15 @@ class Procesador:
         except Exception:
             log.exception("No se pudieron archivar los audios procesados")
 
+    def fichas_personas(self) -> None:
+        """Rehace en Obsidian las fichas de las personas que aparecieron en grabaciones nuevas."""
+        from .fichas import Fichas
+
+        try:
+            Fichas(self).revisar()
+        except Exception:
+            log.exception("No se pudieron actualizar las fichas de personas")
+
     def resumen_semanal(self) -> None:
         """Genera en Obsidian los resúmenes de las semanas que ya terminaron."""
         from .semanal import Semanal

@@ -219,7 +219,11 @@ class Boveda:
     def quitar_ficha_sin_tocar(self, carpeta: Path, nombre: str, tipo: str) -> bool:
         """Borra la ficha solo si sigue tal como la creó la app (si el usuario escribió algo, se queda)."""
         ruta = carpeta / f"{nombre}.md"
-        if ruta.exists() and ruta.read_text(encoding="utf-8") == self._ficha(nombre, tipo):
+        if not ruta.exists():
+            return False
+        texto = ruta.read_text(encoding="utf-8")
+        # La vacía que creó la app, o una escrita por la app donde el usuario no agregó notas
+        if texto == self._ficha(nombre, tipo) or (GENERADO in texto and not mis_notas_de(ruta)):
             ruta.unlink()
             return True
         return False
@@ -308,7 +312,8 @@ class Boveda:
     def _sincronizar_hechas(self, notas: list[dict]) -> None:
         """Lo marcado [x] en Pendientes o en el diario se marca también en la nota de la grabación."""
         hechas: dict[str, set[str]] = defaultdict(set)
-        indices = [self.pendientes] + [r for c in (self.diario, self.semanas) if c.is_dir() for r in sorted(c.glob("*.md"))]
+        indices = [self.pendientes] + [r for c in (self.diario, self.semanas, self.personas)
+                                     if c.is_dir() for r in sorted(c.glob("*.md"))]
         for indice in indices:
             if indice.exists():
                 for nota, tarea in marcadas_en_indice(indice.read_text(encoding="utf-8")):
@@ -328,6 +333,22 @@ class Boveda:
             self._escribir_pendientes(notas)
             self._escribir_diario(notas)
             self._actualizar_semanas(notas)
+            self._actualizar_fichas(notas)
+
+    def _actualizar_fichas(self, notas: list[dict]) -> None:
+        """En las fichas de personas escritas por la app, los pendientes se mantienen al día."""
+        from .fichas import bloque_pendientes, notas_de
+
+        if not self.personas.is_dir():
+            return
+        for ruta in self.personas.glob("*.md"):
+            texto = ruta.read_text(encoding="utf-8")
+            if GENERADO not in texto:
+                continue
+            nombre = ruta.stem
+            bloque = bloque_pendientes(nombre, notas_de(nombre, notas))
+            patron = re.compile(r"^## Pendientes con .*?(?=^## )", re.S | re.M)
+            _escribir_si_cambia(ruta, patron.sub(lambda _: bloque + "\n\n", texto, count=1))
 
     def _actualizar_semanas(self, notas: list[dict]) -> None:
         """En los resúmenes semanales, solo la lista de pendientes se mantiene al día (sin volver a resumir)."""

@@ -143,6 +143,27 @@ Además, la app mantiene dos tipos de nota que se regeneran solos:
 
 Si marcas una tarea como hecha (`[x]`) en Pendientes, en el diario o en la grabación, en menos de un minuto queda hecha en la nota de la grabación y sale de Pendientes. También cuentan las casillas que agregues en `## Mis notas` de una grabación. Lo que escribas en `## Mis notas` de Pendientes o del diario se conserva. Si ya tenías una nota diaria escrita a mano, su contenido pasa a `## Mis notas`.
 
+### Fichas de personas
+
+Cada ficha de `Personas/` se escribe sola cuando esa persona aparece en una grabación nueva. El modelo redacta tres partes, a partir de los resúmenes de sus 30 grabaciones más recientes:
+
+- **En pocas palabras**: quién es para ti.
+- **De qué han hablado**: por tema, con enlaces a las grabaciones.
+- **Lo último**: la conversación más reciente.
+
+La app agrega:
+
+- **Pendientes con esa persona**: las tareas abiertas que la nombran. Se mantienen al día y se pueden marcar como hechas ahí mismo.
+- **Sus grabaciones**.
+- Sus temas, en las propiedades.
+
+Lo que escribas en `## Mis notas` se conserva. Si ya habías escrito algo en una ficha, pasa a `## Mis notas`.
+
+```powershell
+python -m transcriptor fichas            # rehacer las que tienen grabaciones nuevas
+python -m transcriptor fichas "MAMÁ"     # rehacer ya una ficha
+```
+
 ### Resumen semanal
 
 Cada domingo a las 20:00 (`obsidian.hora_cierre_semana`), `vigilar` escribe **`Semanas/AAAA-Wnn.md`** con lo esencial de la semana. El modelo redacta, a partir de los resúmenes de las grabaciones (sin las transcripciones):
