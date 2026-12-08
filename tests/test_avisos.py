@@ -76,5 +76,62 @@ class PruebasEventos(unittest.TestCase):
         self.assertEqual(preguntas[0]["nota"], "Preguntas")
 
 
+class PruebasAlertas(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.cfg = {"carpeta_salida": self.tmp / "salida",
+                    "obsidian": {"activo": True, "boveda": str(self.tmp / "boveda")}}
+        self.alertas = mod.Alertas(self.cfg)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def titulos(self):
+        return [a["titulo"] for a in mod.Avisos(self.tmp / "boveda").leer()]
+
+    def test_no_repite_y_avisa_al_resolver(self):
+        H = 3600
+        self.assertTrue(self.alertas.alertar("disco", "Poco espacio", "x", ahora=100 * H))
+        self.assertFalse(self.alertas.alertar("disco", "Poco espacio", "x", ahora=110 * H))
+        self.assertTrue(self.alertas.alertar("disco", "Poco espacio", "x", ahora=125 * H))  # un día después
+        self.assertTrue(self.alertas.resolver("disco", "Ya hay espacio"))
+        self.assertFalse(self.alertas.resolver("disco", "Ya hay espacio"))  # nada abierto: sin aviso
+        self.assertEqual(self.titulos(), ["Poco espacio", "Poco espacio", "Ya hay espacio"])
+        self.assertEqual(mod.Avisos(self.tmp / "boveda").leer()[0]["tipo"], "alerta")
+
+    def test_explicar(self):
+        class AuthenticationError(Exception):
+            pass
+
+        self.assertEqual(mod.explicar(AuthenticationError("401"))[0], "claude")
+        self.assertEqual(mod.explicar(Exception("Your credit balance is too low"))[0], "claude")
+        self.assertEqual(mod.explicar(ValueError("archivo dañado\ndetalle"))[1], "archivo dañado")
+        self.assertEqual(mod.explicar(ValueError())[1], "ValueError")
+
+    def test_respaldo_avisa_tras_dos_dias_sin_exito(self):
+        from test_respaldo import ResticFalso
+
+        from transcriptor import config as mod_config
+        from transcriptor.respaldo import Respaldo
+
+        cfg = mod_config.cargar(None)
+        cfg.update(carpeta_salida=self.tmp / "salida", carpeta_entrada=self.tmp / "salida")
+        cfg["obsidian"].update(activo=True, boveda=str(self.tmp / "boveda"))
+        cfg["respaldo"].update(activo=True, repositorio=str(self.tmp / "repo"), clave_archivo=str(self.tmp / "clave"))
+        (self.tmp / "salida").mkdir()
+        restic = ResticFalso(existe=True)
+        r = Respaldo(cfg, ejecutar=restic)
+        H = 3600
+        self.assertTrue(r.hacer(ahora=1000 * H))
+        restic.falla_backup = True
+        self.assertFalse(r.hacer(ahora=1030 * H))
+        self.assertEqual(self.titulos(), [])                 # 30 h sin respaldo: aún no avisa
+        self.assertFalse(r.hacer(ahora=1050 * H))
+        self.assertEqual(self.titulos(), ["⚠️ El respaldo no se está haciendo"])
+        restic.falla_backup = False
+        self.assertTrue(r.hacer(ahora=1051 * H))
+        self.assertEqual(self.titulos()[-1], "✅ El respaldo volvió a funcionar")
+
+
 if __name__ == "__main__":
     unittest.main()

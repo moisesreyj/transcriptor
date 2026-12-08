@@ -12,6 +12,7 @@ from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 from .config import EXTENSIONES_AUDIO
+from .avisos import Alertas, explicar
 from .grabadora import Importador, vigilar_conexiones
 from .proceso import Procesador
 from .respaldo import Respaldo
@@ -19,6 +20,22 @@ from .respaldo import Respaldo
 log = logging.getLogger("transcriptor")
 
 REINTENTO = 30 * 60  # segundos antes de reintentar un audio que falló
+CAUSAS = ("claude", "conexion")  # problemas comunes a todas las grabaciones (una sola alerta)
+DISCO_MINIMO = 5 * 1024**3  # bytes libres por debajo de los cuales se avisa
+
+
+def revisar_disco(config: dict, alertas: Alertas) -> None:
+    import shutil
+
+    try:
+        libre = shutil.disk_usage(Path(config["carpeta_salida"])).free
+    except OSError:
+        return
+    if libre < DISCO_MINIMO:
+        alertas.alertar("disco", "⚠️ Queda poco espacio en el PC",
+                        f"Solo quedan {libre / 1024**3:.1f} GB libres. Libera espacio para que sigan entrando grabaciones.")
+    else:
+        alertas.resolver("disco", "✅ Ya hay espacio en el PC")
 
 
 def es_audio(ruta: Path, base: Path | None = None) -> bool:
@@ -129,9 +146,18 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
                     continue
                 procesador.procesar(ruta)
                 fallidos.pop(ruta, None)
-            except Exception:
+                alertas.resolver(f"procesar:{ruta.name}", "✅ Ya se procesó", ruta.name)
+                for causa in CAUSAS:
+                    alertas.resolver(f"causa:{causa}", "✅ Los resúmenes volvieron a funcionar")
+            except Exception as e:
                 fallidos[ruta] = time.time()
                 log.exception("Error procesando %s (se reintentará en %d min)", ruta, REINTENTO // 60)
+                causa, texto = explicar(e)
+                if causa:
+                    alertas.alertar(f"causa:{causa}", "⚠️ Las grabaciones no se están resumiendo", texto)
+                else:
+                    alertas.alertar(f"procesar:{ruta.name}", "⚠️ No se pudo procesar una grabación",
+                                    f"{ruta.name}: {texto}. Se reintenta cada {REINTENTO // 60} min.")
             finally:
                 with candado_cola:
                     pendientes.discard(ruta)
@@ -163,6 +189,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
             log.exception("No se pudieron actualizar Pendientes y el diario de Obsidian")
 
     respaldo = Respaldo(config)
+    alertas = Alertas(config)
     if respaldo.activo:
         log.info("Respaldo cifrado cada %s h en %s", config["respaldo"].get("cada_horas", 24),
                  config["respaldo"]["repositorio"])
@@ -180,6 +207,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
                 indices()
                 procesador.archivar_antiguos()
                 respaldo.en_segundo_plano()
+                revisar_disco(config, alertas)
     except KeyboardInterrupt:
         log.info("Deteniendo...")
     finally:
