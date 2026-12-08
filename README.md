@@ -286,6 +286,16 @@ Arrancan al encender el PC, con tu usuario y en segundo plano, sin guardar tu co
 
 Si el PC entra en suspensión no se procesa nada: déjalo conectado al cargador y con la suspensión desactivada (o larga) en *Configuración → Sistema → Energía*.
 
+## Respaldo cifrado en la nube
+
+Si el PC se daña, no se pierde nada. Con `respaldo.activo: true`, `vigilar` hace cada día una foto cifrada con [restic](https://restic.net). La foto incluye la salida (con las huellas de voz), la entrada, los audios archivados, la bóveda y el `config.yaml`. Se guardan 7 fotos diarias, 4 semanales y 12 mensuales.
+
+1. Instala restic: `winget install restic.restic`. En `respaldo.restic` pon la ruta a `restic.exe` si no está en el PATH.
+2. Pon `respaldo.repositorio: "C:/Grabaciones/Respaldo"` y respalda una vez: `python -m transcriptor respaldar`. La primera vez se crean el repositorio y la contraseña (`~/.transcriptor/respaldo.clave`). **Guarda esa contraseña en tu gestor de contraseñas: sin ella el respaldo no se puede abrir.**
+3. Con Google Drive para escritorio, ve a *Preferencias → Mi computadora → Agregar carpeta* y elige `C:\Grabaciones\Respaldo` con *Sincronizar con Google Drive*. Lo que sube va cifrado.
+
+Para ver las fotos que hay: `python -m transcriptor respaldar --lista`. Para recuperar todo en otro PC, instala restic y baja la carpeta desde Drive. Luego ejecuta `restic -r <carpeta> restore latest --target C:\Recuperado`; te pedirá la contraseña.
+
 ## Usar dos equipos (sugerido)
 
 ```

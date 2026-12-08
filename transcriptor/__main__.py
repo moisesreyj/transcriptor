@@ -66,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
     fi = sub.add_parser("fichas", help="rehace las fichas de personas en Obsidian")
     fi.add_argument("nombres", nargs="*", help="personas (por defecto: las que tienen grabaciones nuevas)")
 
+    rs = sub.add_parser("respaldar", help="hace ya un respaldo cifrado (restic) de todo lo importante")
+    rs.add_argument("--lista", action="store_true", help="solo mostrar los respaldos que hay")
+
     ob = sub.add_parser("obsidian", help="pasa a la bóveda de Obsidian las grabaciones ya procesadas")
     ob.add_argument("carpetas", nargs="*", type=Path, help="carpetas de salida (por defecto: todas)")
     ob.add_argument("--resumir", action="store_true", help="regenerar el resumen para sacar personas y temas")
@@ -217,6 +220,26 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(pr.responder(" ".join(args.pregunta)))
         return 0
+
+    if args.comando == "respaldar":
+        from datetime import datetime
+
+        from .respaldo import Respaldo
+
+        resp = Respaldo(cfg)
+        if not resp.cfg.get("repositorio"):
+            print("Pon en config.yaml: respaldo.repositorio: \"C:/ruta/al/respaldo\" (y respaldo.activo: true)")
+            return 1
+        if args.lista:
+            for f in resp.fotos():
+                print(f"- {datetime.fromisoformat(f['time'][:19]):%Y-%m-%d %H:%M}  {f['short_id']}")
+            return 0
+        for ruta in resp.rutas():
+            print(f"  {ruta}")
+        ok = resp.hacer()
+        print(f"Respaldo listo en {resp.cfg['repositorio']}" if ok else "El respaldo falló (mira el registro).")
+        print(f"Contraseña: {resp.clave}  (guárdala también en otro lugar: sin ella no se puede restaurar)")
+        return 0 if ok else 1
 
     if args.comando == "voces":
         bib = procesador.biblioteca()

@@ -92,6 +92,15 @@ limpieza:
   archivar_tras_dias: 0
   carpeta_archivo: ""          # por defecto "audios" junto a la carpeta de salida
 
+# Respaldo cifrado con restic (https://restic.net): salida, entrada, audios archivados, bóveda y
+# este config.yaml. Una foto cada día; se guardan 7 diarias, 4 semanales y 12 mensuales.
+respaldo:
+  activo: false
+  restic: restic               # o la ruta completa a restic.exe
+  repositorio: "C:/Grabaciones/Respaldo"  # súbela con Google Drive para escritorio, o "rclone:remoto:Respaldo"
+  clave_archivo: ""            # por defecto ~/.transcriptor/respaldo.clave (se crea sola: guárdala aparte)
+  cada_horas: 24
+
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
 espera_archivo_estable: 5
 
