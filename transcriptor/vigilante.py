@@ -14,6 +14,7 @@ from watchdog.observers import Observer
 from .config import EXTENSIONES_AUDIO
 from .grabadora import Importador, vigilar_conexiones
 from .proceso import Procesador
+from .respaldo import Respaldo
 
 log = logging.getLogger("transcriptor")
 
@@ -161,6 +162,10 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
         except Exception:
             log.exception("No se pudieron actualizar Pendientes y el diario de Obsidian")
 
+    respaldo = Respaldo(config)
+    if respaldo.activo:
+        log.info("Respaldo cifrado cada %s h en %s", config["respaldo"].get("cada_horas", 24),
+                 config["respaldo"]["repositorio"])
     cada = config.get("revision_periodica", 60)
     ultima = time.time()
     indices()
@@ -174,6 +179,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
                 revisar()
                 indices()
                 procesador.archivar_antiguos()
+                respaldo.en_segundo_plano()
     except KeyboardInterrupt:
         log.info("Deteniendo...")
     finally:

@@ -78,6 +78,15 @@ POR_DEFECTO: dict[str, Any] = {
         "archivar_tras_dias": 0,  # audios procesados: salen de la entrada (y del celular) tras N días
         "carpeta_archivo": "",    # por defecto: "audios" junto a la carpeta de salida
     },
+    "respaldo": {
+        "activo": False,
+        "restic": "restic",       # ruta a restic.exe si no está en el PATH
+        "repositorio": "",        # carpeta (p. ej. sincronizada con Google Drive) o rclone:remoto:ruta
+        "clave_archivo": "",      # por defecto ~/.transcriptor/respaldo.clave (se crea sola)
+        "cada_horas": 24,
+        "rutas_extra": [],
+        "conservar": {"diarios": 7, "semanales": 4, "mensuales": 12},
+    },
     "espera_archivo_estable": 5,
     "revision_periodica": 60,
 }
@@ -97,6 +106,7 @@ def cargar(ruta: str | Path | None) -> dict[str, Any]:
     if ruta and Path(ruta).exists():
         with open(ruta, encoding="utf-8") as f:
             _mezclar(config, yaml.safe_load(f) or {})
+        config["_archivo_config"] = Path(ruta).resolve()
     config["carpeta_entrada"] = Path(config["carpeta_entrada"]).expanduser()
     config["carpeta_salida"] = Path(config["carpeta_salida"]).expanduser()
     return config
