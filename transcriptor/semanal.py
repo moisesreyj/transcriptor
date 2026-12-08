@@ -120,9 +120,13 @@ class Semanal:
         hechas = []
         with _cerrojo:
             for lunes, notas in sorted(self._por_semana().items()):
-                if self.cerrada(lunes, ahora) and self._huella_guardada(lunes) != self.huella(notas):
+                guardada = self._huella_guardada(lunes)
+                if self.cerrada(lunes, ahora) and guardada != self.huella(notas):
                     try:
-                        hechas.append(self.escribir(lunes, notas).stem)
+                        ruta = self.escribir(lunes, notas)
+                        hechas.append(ruta.stem)
+                        if guardada is None:  # semana nueva (no cada vez que se actualiza)
+                            self.p.avisar("📅 Resumen de la semana", titulo_semana(lunes), ruta, tipo="semana")
                     except Exception:
                         log.exception("No se pudo generar el resumen de la semana %s", id_semana(lunes))
         return hechas
