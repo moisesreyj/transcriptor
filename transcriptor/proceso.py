@@ -124,8 +124,7 @@ class Procesador:
         if self.con_voces and hb.leer_info(destino) is None and t.segmentos:
             self._separar_voces(ruta, t, destino)
 
-        if con_resumen:
-            self._resumir(t, destino, ruta.name)
+        nota = self._resumir(t, destino, ruta.name) if con_resumen else None
 
         estado = self._estado()
         estado[self._clave(ruta)] = destino.name
@@ -133,19 +132,26 @@ class Procesador:
         log.info("Listo → %s", destino)
 
         info = hb.leer_info(destino)
-        if info and hb.pendientes(info):
+        sin_nombre = len(hb.pendientes(info)) if info else 0
+        if sin_nombre:
             self.nota_de_voces()
             log.info(
                 "Hay %d voz(ces) sin nombre. Para etiquetarlas: python -m transcriptor etiquetar \"%s\"",
-                len(hb.pendientes(info)),
+                sin_nombre,
                 destino,
             )
+        if nota:
+            texto = "Ya está el resumen."
+            if sin_nombre:
+                texto += f" {sin_nombre} voz(ces) por nombrar en «Voces por nombrar»."
+            self.avisar(f"🎙️ {nota.stem}", texto, nota, tipo="grabacion")
         return destino
 
-    def _resumir(self, t: Transcripcion, destino: Path, nombre: str) -> None:
+    def _resumir(self, t: Transcripcion, destino: Path, nombre: str) -> Path | None:
+        """Resume y, si hay bóveda, escribe la nota de Obsidian (la devuelve)."""
         if not t.segmentos:
             log.warning("La transcripción está vacía; no hay nada que resumir.")
-            return
+            return None
         cfg_r = self.config["resumen"]
         modelo = cfg_r["ollama"]["modelo"] if cfg_r.get("motor") == "ollama" else cfg_r["modelo"]
         log.info("Generando resumen y mapa conceptual con %s (%s) ...", modelo, cfg_r.get("motor", "claude"))
@@ -153,13 +159,24 @@ class Procesador:
         extra = bov.pista(self._personas_conocidas()) if bov else ""
         md = mod_resumir.resumir(t, cfg_r, nombre, self.cliente_claude, extra=extra)
         salida.guardar_resumen(md, destino)
-        if bov:
-            self.a_obsidian(destino, md, t, nombre)
+        return self.a_obsidian(destino, md, t, nombre) if bov else None
 
     # --- segundo cerebro (Obsidian) ---
     def boveda(self) -> obsidian.Boveda | None:
         cfg = self.config["obsidian"]
         return obsidian.Boveda(cfg) if cfg["activo"] and cfg["boveda"] else None
+
+    def avisar(self, titulo: str, texto: str = "", nota: Path | str | None = None, tipo: str = "") -> None:
+        """Aviso para el celular (lo muestra la app de Android); nunca frena el procesamiento."""
+        from .avisos import Avisos
+
+        bov = self.boveda()
+        if bov is None:
+            return
+        try:
+            Avisos(bov.raiz).agregar(titulo, texto, nota, tipo)
+        except Exception:
+            log.exception("No se pudo dejar el aviso para el celular")
 
     def _personas_conocidas(self) -> list[str]:
         return sorted(self.biblioteca().personas)  # nombres de la biblioteca de voces (si la hay)
@@ -358,7 +375,9 @@ class Procesador:
         from .preguntas import Preguntas
 
         try:
-            Preguntas(self).revisar()
+            pr = Preguntas(self)
+            if pr.revisar():
+                self.avisar("💬 Tu pregunta tiene respuesta", "Ábrela en «Preguntas».", pr.nota, tipo="pregunta")
         except Exception:
             log.exception("No se pudo revisar la nota de preguntas de Obsidian")
 

@@ -66,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
     fi = sub.add_parser("fichas", help="rehace las fichas de personas en Obsidian")
     fi.add_argument("nombres", nargs="*", help="personas (por defecto: las que tienen grabaciones nuevas)")
 
+    av = sub.add_parser("avisar", help="manda un aviso de prueba al celular (lo muestra la app de Android)")
+    av.add_argument("texto", nargs="*", help="texto del aviso")
+
     rs = sub.add_parser("respaldar", help="hace ya un respaldo cifrado (restic) de todo lo importante")
     rs.add_argument("--lista", action="store_true", help="solo mostrar los respaldos que hay")
 
@@ -219,6 +222,14 @@ def main(argv: list[str] | None = None) -> int:
             print("Activa la bóveda en config.yaml: obsidian.activo: true y obsidian.boveda: \"C:/ruta/a/la/boveda\"")
             return 1
         print(pr.responder(" ".join(args.pregunta)))
+        return 0
+
+    if args.comando == "avisar":
+        if procesador.boveda() is None:
+            print("Activa la bóveda en config.yaml: obsidian.activo: true y obsidian.boveda: ...")
+            return 1
+        procesador.avisar("🔔 Prueba", " ".join(args.texto) or "Los avisos del segundo cerebro funcionan.")
+        print("Aviso dejado en la bóveda. Llega al celular por Syncthing (la app revisa cada 15 min).")
         return 0
 
     if args.comando == "respaldar":

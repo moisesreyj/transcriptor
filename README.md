@@ -114,6 +114,17 @@ La app (`android/`) copia las grabaciones de la Sony al celular cuando la conect
 
 Android no conserva la fecha original al copiar, así que el PC toma la fecha del nombre del archivo de Sony (`261206_2102` = 6 dic 2026, 21:02). Si una grabación llega por el celular y también por el USB del PC, se procesa una sola vez.
 
+### Avisos en el celular
+
+La app muestra una notificación cuando:
+- una grabación ya está resumida (y dice si tiene voces por nombrar);
+- tu pregunta tiene respuesta;
+- sale el resumen de la semana.
+
+Al tocar la notificación se abre la nota en Obsidian. Nada pasa por internet: el PC deja los avisos en `<bóveda>/.avisos/avisos.json`, Syncthing los lleva al celular y la app los revisa cada 15 minutos.
+
+Para activarlos, en la app toca **Avisos: elegir la carpeta de la bóveda** y elige la carpeta del celular donde Syncthing sincroniza la bóveda. Después acepta el permiso de notificaciones. Para probar, ejecuta en el PC `python -m transcriptor avisar` y luego toca **Revisar avisos ahora** en el celular.
+
 ## Segundo cerebro en Obsidian
 
 Cada grabación se vuelve una **nota de Obsidian** enlazada a las **personas** y los **temas** de los que habla. Con el tiempo, las notas se conectan solas: abres la ficha de una persona o un tema y ves todas las grabaciones relacionadas.

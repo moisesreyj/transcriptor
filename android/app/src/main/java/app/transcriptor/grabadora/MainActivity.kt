@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.view.Gravity
@@ -19,6 +20,7 @@ import kotlin.concurrent.thread
  */
 class MainActivity : Activity() {
     private lateinit var importador: Importador
+    private lateinit var avisos: Avisos
     private lateinit var estado: TextView
     private lateinit var resumen: TextView
     @Volatile private var ocupado = false
@@ -26,6 +28,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         importador = Importador(this)
+        avisos = Avisos(this)
 
         val m = (16 * resources.displayMetrics.density).toInt()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(m, m * 2, m, m) }
@@ -37,10 +40,40 @@ class MainActivity : Activity() {
         boton("Agregar grabadora (elige su carpeta REC_FILE)") { elegirCarpeta(PEDIR_ORIGEN) }
         boton("Elegir carpeta de destino (la que envía Syncthing)") { elegirCarpeta(PEDIR_DESTINO) }
         boton("Olvidar grabadoras guardadas") { importador.origenes = emptySet(); actualizar("Grabadoras olvidadas.") }
+        boton("Avisos: elegir la carpeta de la bóveda (Segundo cerebro)") { elegirCarpeta(PEDIR_BOVEDA) }
+        boton("Revisar avisos ahora") { revisarAvisos() }
         setContentView(ScrollView(this).apply { addView(col) })
 
         actualizar(null)
+        if (avisos.boveda != null) {
+            Avisos.programar(this)
+            pedirPermisoNotificaciones()
+        }
         manejar(intent)
+    }
+
+    private fun pedirPermisoNotificaciones() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(PERMISO_AVISOS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(PERMISO_AVISOS), PEDIR_PERMISO)
+        }
+    }
+
+    private fun revisarAvisos() {
+        if (avisos.boveda == null) {
+            actualizar("Primero elige la carpeta de la bóveda (la que Syncthing sincroniza con el PC).")
+            return
+        }
+        thread {
+            val texto = try {
+                val n = avisos.revisar()
+                if (n == 0) "No hay avisos nuevos." else "🔔 $n aviso(s) nuevo(s)."
+            } catch (e: Exception) {
+                "⚠️ No pude leer los avisos: ${e.message ?: e}"
+            }
+            runOnUiThread { actualizar(texto) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -65,6 +98,22 @@ class MainActivity : Activity() {
         super.onActivityResult(codigo, resultado, datos)
         val uri: Uri = datos?.data ?: return
         if (resultado != RESULT_OK) return
+        if (codigo == PEDIR_BOVEDA) {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            avisos.boveda = uri.toString()
+            Avisos.programar(this)
+            pedirPermisoNotificaciones()
+            thread {
+                val hay = runCatching { avisos.revisar(); avisos.leer().isNotEmpty() }.getOrDefault(false)
+                runOnUiThread {
+                    actualizar(
+                        if (hay) "🔔 Avisos activados: te llegará una notificación con cada novedad."
+                        else "Bóveda guardada. Aún no hay avisos del PC: llegarán con la próxima grabación."
+                    )
+                }
+            }
+            return
+        }
         // El destino tiene que estar en el celular, no en la grabadora (y al revés)
         val otros = if (codigo == PEDIR_DESTINO) importador.origenes else setOfNotNull(importador.destino)
         if (otros.any { volumen(Uri.parse(it)) == volumen(uri) }) {
@@ -128,7 +177,8 @@ class MainActivity : Activity() {
     private fun actualizar(mensaje: String?) {
         estado.text = mensaje ?: "Conecta la grabadora para copiar sus grabaciones."
         val destino = importador.destino?.let { nombreCorto(Uri.parse(it)) } ?: "(sin elegir)"
-        resumen.text = "Grabadoras guardadas: ${importador.origenes.size}\nDestino: $destino\n\n" +
+        val boveda = avisos.boveda?.let { nombreCorto(Uri.parse(it)) } ?: "(sin elegir: sin avisos)"
+        resumen.text = "Grabadoras guardadas: ${importador.origenes.size}\nDestino: $destino\nBóveda (avisos): $boveda\n\n" +
             "Las grabaciones se copian al destino; Syncthing las envía al PC y allá se transcriben. " +
             "Lo copiado hace más de ${Importador.DIAS_BORRAR} días se borra de la grabadora."
     }
@@ -145,5 +195,8 @@ class MainActivity : Activity() {
     companion object {
         private const val PEDIR_ORIGEN = 1
         private const val PEDIR_DESTINO = 2
+        private const val PEDIR_BOVEDA = 3
+        private const val PEDIR_PERMISO = 4
+        private const val PERMISO_AVISOS = "android.permission.POST_NOTIFICATIONS"
     }
 }
