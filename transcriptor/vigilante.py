@@ -182,6 +182,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
             if bov:
                 procesador.nota_de_voces(aplicar=True)
                 bov.actualizar_indices()
+                procesador.buscar_en_grabaciones()
                 procesador.responder_preguntas()
                 procesador.resumen_semanal()
                 procesador.fichas_personas()

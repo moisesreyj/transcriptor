@@ -125,6 +125,14 @@ Al tocar la notificación se abre la nota en Obsidian. Nada pasa por internet: e
 
 Para activarlos, en la app toca **Avisos: elegir la carpeta de la bóveda** y elige la carpeta del celular donde Syncthing sincroniza la bóveda. Después acepta el permiso de notificaciones. Para probar, ejecuta en el PC `python -m transcriptor avisar` y luego toca **Revisar avisos ahora** en el celular.
 
+**Alertas.** También llega un aviso ⚠️ cuando algo falla:
+- una grabación no se pudo procesar;
+- Claude rechaza la clave de la API o se acabó el saldo;
+- pasan 2 días sin un respaldo bueno;
+- quedan menos de 5 GB libres en el PC.
+
+Cada problema avisa como mucho una vez al día. Cuando se arregla, llega un aviso ✅. Si el PC está apagado o Syncthing desconectado, no llega nada: los avisos dependen de los dos.
+
 ## Segundo cerebro en Obsidian
 
 Cada grabación se vuelve una **nota de Obsidian** enlazada a las **personas** y los **temas** de los que habla. Con el tiempo, las notas se conectan solas: abres la ficha de una persona o un tema y ves todas las grabaciones relacionadas.
@@ -220,6 +228,17 @@ python -m transcriptor obsidian              # pasar a la bóveda lo que ya esta
 python -m transcriptor obsidian --resumir    # además, regenerar los resúmenes para sacar personas y temas
 ```
 
+### Buscar en tus grabaciones
+
+En la nota **`Buscar.md`** escribe `Buscar: plan de pagos` y deja de escribir. En menos de un minuto aparecen debajo los momentos exactos donde se dijo eso: la grabación (con enlace), el minuto y quién hablaba, con las palabras resaltadas.
+
+- Busca todas las palabras dentro de una misma intervención, sin importar tildes ni mayúsculas.
+- Entre comillas busca la frase exacta.
+- Es búsqueda de texto: no gasta en Claude y responde al instante.
+- Muestra los 30 momentos más recientes y conserva las últimas 5 búsquedas.
+
+Desde el PC: `python -m transcriptor buscar plan de pagos`.
+
 ## Resumen 100 % local con Ollama
 
 1. Instala Ollama desde https://ollama.com (en Windows queda corriendo en segundo plano).
@@ -274,6 +293,8 @@ Al etiquetar: **Enter** acepta la sugerencia (o lo deja para después), **`-`** 
 ### Poner nombres desde Obsidian (también desde el celular)
 
 Si la bóveda de Obsidian está activa, la nota **`Voces por nombrar.md`** lista cada voz sin nombre con un audio corto para escucharla, lo que dijo y una línea `Nombre:`. Escribe ahí el nombre, **`sí`** para aceptar la sugerencia o **`-`** para ignorar la voz. Mientras `vigilar` esté corriendo, en menos de un minuto se aplica igual que con `etiquetar`: se guarda la huella de voz, se regeneran la transcripción y el resumen, y la voz sale de la lista. Si escribes un nombre que ya existe sin tildes o con otras mayúsculas ("moises rey"), se usa el nombre que ya existe. Los audios están en `Voces/` y se borran cuando la voz ya tiene nombre.
+
+**Unir personas.** Al final de esa misma nota está la sección **Unir personas**. Si alguien quedó con dos nombres, escribe `Unir: Juan -> Juan Pérez` (sirven `->` o `→`, y no importan las tildes). En menos de un minuto queda como una sola persona: huella de voz, grabaciones, resúmenes y fichas. Es lo mismo que `voces --unir` en el PC. La nota muestra el resultado de las últimas uniones.
 
 ### Consejos
 

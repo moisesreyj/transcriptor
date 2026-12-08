@@ -80,7 +80,8 @@ obsidian:
   nota_voces: Voces por nombrar  # pon nombre a las voces desde Obsidian (también en el celular)
   carpeta_voces: Voces         # audios cortos de las voces por nombrar
   nota_preguntas: Preguntas    # escribe "Pregunta: ..." y el segundo cerebro responde debajo
-  espera_pregunta: 30          # segundos sin cambios en la nota antes de responder
+  espera_pregunta: 30          # segundos sin cambios en la nota antes de responder (también para Buscar)
+  nota_buscar: Buscar          # escribe "Buscar: ..." y aparecen los momentos exactos donde se dijo
   carpeta_semanas: Semanas     # un resumen por semana (AAAA-Wnn), generado el domingo
   hora_cierre_semana: 20       # hora del domingo en que se cierra la semana
   incluir_transcripcion: true  # la transcripción completa, plegada al final de la nota
