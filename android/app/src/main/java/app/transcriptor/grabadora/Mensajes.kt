@@ -101,6 +101,7 @@ class CapturaMensajes : NotificationListenerService() {
             runCatching {
                 Buzon(this).anotar(nuevos.map { it.ts to it.json() })
                 vistos.guardar()
+                for (m in nuevos) if (m.app.startsWith("WhatsApp")) ChatsConArchivos.visto(this, m.chat, m.texto, m.ts)
             }.onFailure { e ->
                 nuevos.forEach { vistos.quitar(it.clave) }  // se intenta de nuevo si vuelve a aparecer
                 android.util.Log.w("transcriptor", "No se pudo guardar el mensaje", e)
