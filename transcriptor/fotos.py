@@ -11,6 +11,7 @@ from pathlib import Path
 import anthropic
 
 TIPOS = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
+MODELO = "claude-haiku-5-5"
 MAX_BYTES = 5 * 1024 * 1024  # límite de la API por imagen (en base64 crece un tercio)
 
 SISTEMA = (
@@ -26,8 +27,8 @@ class SinDescripcion(Exception):
     """La foto no se puede describir (formato, tamaño o rechazo del modelo); no se reintenta."""
 
 
-def describir(ruta: Path, cfg: dict, cliente: anthropic.Anthropic | None = None) -> str:
-    """Describe una foto con el modelo de la sección ``resumen`` de la configuración."""
+def describir(ruta: Path, modelo: str = MODELO, cliente: anthropic.Anthropic | None = None) -> str:
+    """Describe una foto con Claude (por defecto Haiku: barato y suficiente)."""
     tipo = TIPOS.get(ruta.suffix.lower())
     if not tipo:
         raise SinDescripcion(f"formato {ruta.suffix} no compatible")
@@ -35,13 +36,14 @@ def describir(ruta: Path, cfg: dict, cliente: anthropic.Anthropic | None = None)
     if len(datos) * 4 / 3 > MAX_BYTES:
         raise SinDescripcion("la foto es demasiado grande")
     cliente = cliente or anthropic.Anthropic()  # usa ANTHROPIC_API_KEY o `ant auth login`
+    # Si el modelo rechaza la foto por política, la API reintenta con otro (Haiku no lo admite)
+    extra = {} if "haiku" in modelo else {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     r = cliente.beta.messages.create(
-        model=cfg.get("modelo_fotos") or cfg["modelo"],
+        model=modelo,
         max_tokens=2000,
         system=SISTEMA,
         output_config={"effort": "low"},
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
+        **extra,
         messages=[{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": tipo,
                                          "data": base64.standard_b64encode(datos).decode("ascii")}},

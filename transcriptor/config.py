@@ -104,7 +104,7 @@ POR_DEFECTO: dict[str, Any] = {
         "carpeta": "Mensajes",    # carpeta de la bóveda: una nota por chat y por día
         "origen": "",             # dónde llegan del celular; por defecto, la carpeta de entrada
         "describir_fotos": True,  # Claude describe las fotos de los chats elegidos (solo con motor claude)
-        "modelo_fotos": "",       # por defecto, el modelo de "resumen"
+        "modelo_fotos": "claude-haiku-5-5",  # barato y suficiente para describir fotos
     },
     "espera_archivo_estable": 5,
     "revision_periodica": 60,

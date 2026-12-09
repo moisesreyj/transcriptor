@@ -299,6 +299,8 @@ class PruebasBoveda(unittest.TestCase):
 
         self.assertEqual(me.describir_pendientes(Cliente()), 2)
         self.assertEqual(llamadas[0]["messages"][0]["content"][0]["source"]["media_type"], "image/jpeg")
+        self.assertEqual(llamadas[0]["model"], "claude-haiku-5-5")
+        self.assertNotIn("fallbacks", llamadas[0])
         me.revisar()
         texto = (carpeta / "Inteq Solutions 2026-12-09.md").read_text(encoding="utf-8")
         self.assertIn("![[IMG-20261209-WA0001.jpg]]\n  > 🖼️ Factura de Inteq por $1.200.000.", texto)

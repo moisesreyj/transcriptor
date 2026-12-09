@@ -458,7 +458,7 @@ class Mensajes:
             if ruta is None:
                 continue
             try:
-                texto = fotos.describir(ruta, self.cfg_resumen, cliente)
+                texto = fotos.describir(ruta, self.cfg.get("modelo_fotos") or fotos.MODELO, cliente)
             except fotos.SinDescripcion as e:
                 log.info("Foto %s sin descripción: %s", nombre, e)
                 texto = ""

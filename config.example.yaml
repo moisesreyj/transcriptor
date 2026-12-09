@@ -119,7 +119,7 @@ mensajes:
   activo: true
   carpeta: Mensajes
   describir_fotos: true         # Claude describe las fotos de los chats elegidos
-  modelo_fotos: ""             # vacío = el modelo de "resumen"; claude-haiku-5-5 sale ~40 veces más barato
+  modelo_fotos: claude-haiku-5-5   # unos centavos por cada 100 fotos
 
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
 espera_archivo_estable: 5
