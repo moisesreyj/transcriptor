@@ -89,6 +89,14 @@ POR_DEFECTO: dict[str, Any] = {
         "rutas_extra": [],
         "conservar": {"diarios": 7, "semanales": 4, "mensuales": 12},
     },
+    "gmail": {
+        "activo": False,
+        "carpeta": "Correos",     # carpeta de la bóveda con una nota por correo
+        "consulta": "-in:spam -in:trash -in:chats -category:promotions -category:social -category:forums",
+        "dias_iniciales": 30,     # la primera vez, trae los correos de los últimos N días
+        "cada_minutos": 15,
+        "max_por_vuelta": 300,
+    },
     "espera_archivo_estable": 5,
     "revision_periodica": 60,
 }

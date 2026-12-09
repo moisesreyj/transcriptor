@@ -13,6 +13,7 @@ from watchdog.observers import Observer
 
 from .config import EXTENSIONES_AUDIO
 from .avisos import Alertas, explicar
+from .gmail import Gmail
 from .grabadora import Importador, vigilar_conexiones
 from .proceso import Procesador
 from .respaldo import Respaldo
@@ -196,6 +197,9 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
     if respaldo.activo:
         log.info("Respaldo cifrado cada %s h en %s", config["respaldo"].get("cada_horas", 24),
                  config["respaldo"]["repositorio"])
+    correo = Gmail(config)
+    if correo.activo:
+        log.info("Gmail: correos nuevos cada %s min en %s", config["gmail"].get("cada_minutos", 15), correo.carpeta)
     cada = config.get("revision_periodica", 60)
     ultima = time.time()
     indices()
@@ -210,6 +214,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
                 indices()
                 procesador.archivar_antiguos()
                 respaldo.en_segundo_plano()
+                correo.en_segundo_plano(alertas)
                 revisar_disco(config, alertas)
     except KeyboardInterrupt:
         log.info("Deteniendo...")

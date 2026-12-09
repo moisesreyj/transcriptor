@@ -103,6 +103,16 @@ respaldo:
   clave_archivo: ""            # por defecto ~/.transcriptor/respaldo.clave (se crea sola: guárdala aparte)
   cada_horas: 24
 
+# Correos de Gmail: una nota por correo en la bóveda (solo lectura). Configura una vez con
+# "python -m transcriptor gmail" (ver README). Necesita obsidian.activo: true.
+gmail:
+  activo: false
+  carpeta: Correos
+  # Qué correos traer (mismo buscador de Gmail). Por defecto: todo menos spam, promociones y redes.
+  consulta: "-in:spam -in:trash -in:chats -category:promotions -category:social -category:forums"
+  dias_iniciales: 30           # la primera vez, trae los de los últimos 30 días
+  cada_minutos: 15
+
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
 espera_archivo_estable: 5
 
