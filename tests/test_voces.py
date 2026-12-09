@@ -273,6 +273,15 @@ class PruebasVoces(unittest.TestCase):
         self.assertEqual(vo.leer_uniones(texto), [])  # las líneas ya aplicadas desaparecen
         self.assertIn("- ⚠️ No hay nadie llamado «Nadie».\n- ✅ Juan Pérez → Juan (1 grabación(es)).", texto)
 
+        # Mismo nombre con otras mayúsculas: se renombra (y la ficha también, aunque en Windows sea el mismo archivo)
+        (boveda / "Personas" / "Juan.md").write_text(obsidian.Boveda._ficha("Juan", "persona"), encoding="utf-8")
+        nota.write_text(texto.replace("\nUnir: \n", "\nUnir: juan -> JUAN\nUnir: Juan -> juan\n", 1), encoding="utf-8")
+        p0.nota_de_voces(aplicar=True)
+        self.assertEqual(hb.nombres_a_mostrar(hb.leer_info(d))["HABLANTE_1"], "juan")
+        self.assertEqual(sorted(p0.biblioteca().personas), ["Ana", "juan"])
+        self.assertIn("juan.md", [r.name for r in (boveda / "Personas").glob("*.md")])
+        self.assertIn("✅ JUAN → juan (1 grabación(es)).", nota.read_text(encoding="utf-8"))
+
     def test_leer_respuestas(self):
         from transcriptor import voces_obsidian as vo
 

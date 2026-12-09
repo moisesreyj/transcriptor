@@ -8,7 +8,7 @@ import json
 import re
 import threading
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import salida
@@ -26,6 +26,39 @@ _MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agost
 _cerrojo_indices = threading.Lock()
 _INVALIDOS = re.compile(r'[\\/:*?"<>|#^\[\]]')
 _VACIOS = {"", "ninguna", "ninguno", "n/a", "no aplica", "-"}
+_FECHA_TAREA = re.compile(r"📅\s*(\d{4}-\d{2}-\d{2})")
+# En Pendientes, las tareas con fecha llevan al final de dónde vienen: "· desde [[nota|6 dic]]"
+_DESDE = re.compile(r"\s+· desde \[\[([^\]|#]+)(?:\|[^\]]*)?\]\]$")
+PERSONAL = "nota personal"
+MAX_PERSONAL = 20 * 60  # una sola voz y hasta 20 min: nota personal (si el modelo no dijo el tipo)
+
+
+def fecha_tarea(texto: str) -> date | None:
+    """Fecha de una tarea escrita como "📅 2026-12-15" (el formato de Obsidian Tasks)."""
+    m = _FECHA_TAREA.search(texto)
+    try:
+        return date.fromisoformat(m.group(1)) if m else None
+    except ValueError:
+        return None
+
+
+def clase_de(markdown: str) -> str:
+    """Tipo de grabación que puso el modelo en "## Etiquetas" ("Tipo: nota personal", "reunión"...)."""
+    m = re.search(r"^## Etiquetas[ \t]*\n(.*?)(?=^## |\Z)", markdown, re.S | re.M)
+    for linea in (m.group(1).splitlines() if m else []):
+        clave, _, valor = linea.partition(":")
+        if clave.strip(" -*").lower() == "tipo":
+            valor = valor.strip(" '\"*_`.").lower()
+            if "personal" in valor or "nota de voz" in valor:
+                return PERSONAL
+            return nombre_valido(valor)[:40]
+    return ""
+
+
+def seccion(texto: str, titulo: str) -> str:
+    """Contenido de una sección "## titulo" de una nota (sin el título)."""
+    m = re.search(rf"^## {re.escape(titulo)}[ \t]*\n(.*?)(?=^## |\Z)", texto, re.S | re.M)
+    return m.group(1).strip() if m else ""
 
 
 def nombre_valido(texto: str) -> str:
@@ -126,8 +159,11 @@ def marcadas_en_indice(texto: str) -> list[tuple[str, str]]:
         if linea.startswith("#"):
             m = re.search(r"\[\[([^\]|#]+)", linea) if linea.startswith("### ") else None
             nota = m.group(1) if m else None
-        elif nota and (m := _TAREA.match(linea)) and m.group(1) != " ":
-            res.append((nota, m.group(2)))
+        elif (m := _TAREA.match(linea)) and m.group(1) != " ":
+            if d := _DESDE.search(m.group(2)):
+                res.append((d.group(1), m.group(2)[: d.start()]))
+            elif nota:
+                res.append((nota, m.group(2)))
     return res
 
 
@@ -231,6 +267,11 @@ class Boveda:
     def escribir(self, carpeta: Path, markdown: str, t: Transcripcion | None, origen: str = "") -> Path:
         """Crea o actualiza la nota de la grabación de `carpeta` (carpeta de salida). Devuelve su ruta."""
         carpeta = Path(carpeta)
+        clase = clase_de(markdown)
+        if not clase and t is not None and t.segmentos and t.duracion <= MAX_PERSONAL:
+            voces = {s.hablante for s in t.segmentos if s.hablante}
+            if len(voces) == 1:  # una sola voz (con la separación de voces activa)
+                clase = PERSONAL
         cuerpo, personas, temas = extraer_etiquetas(markdown)
         if t is not None:
             personas = _unicos(personas + [n for n in (t.hablantes or {}).values() if n])
@@ -266,9 +307,14 @@ class Boveda:
             props.append(f'duracion: "{_mmss(t.duracion)}"')
         props += _yaml_lista("personas", [f"[[{p}]]" for p in personas])
         props += _yaml_lista("temas", [f"[[{x}]]" for x in temas])
+        if clase:
+            props.append(f'clase: "{clase}"')
         if origen:
             props.append(f'origen: "{origen}"')
-        props += [f'archivos: "{carpeta.as_posix()}"', "tags:", "  - grabacion", "---"]
+        props += [f'archivos: "{carpeta.as_posix()}"', "tags:", "  - grabacion"]
+        if clase == PERSONAL:
+            props.append("  - nota-de-voz")
+        props.append("---")
 
         partes = ["\n".join(props), enlazar(cuerpo.strip(), personas + temas)]
         if t is not None and t.segmentos and self.cfg.get("incluir_transcripcion", True):
@@ -295,6 +341,8 @@ class Boveda:
     def _leer_notas(self) -> list[dict]:
         notas = []
         for ruta in self.notas.glob("*.md") if self.notas.is_dir() else []:
+            if ".sync-conflict-" in ruta.name:  # copias en conflicto de Syncthing: no son grabaciones
+                continue
             texto = ruta.read_text(encoding="utf-8")
             m = re.search(r"^fecha: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})", texto, re.M)
             try:
@@ -304,15 +352,17 @@ class Boveda:
             titulo = next((l[2:].strip() for l in _FRONTMATTER.sub("", texto).splitlines() if l.startswith("# ")),
                           ruta.stem)
             dur = re.search(r'^duracion: "?([^"\n]+)', texto, re.M)
+            clase = re.search(r'^clase: "?([^"\n]+)', texto, re.M)
             notas.append({"ruta": ruta, "nombre": ruta.stem, "texto": texto, "fecha": fecha,
                           "titulo": titulo, "duracion": dur.group(1) if dur else "",
+                          "clase": clase.group(1).strip() if clase else "",
                           "tareas": tareas_de(texto)})
         return sorted(notas, key=lambda n: (n["fecha"], n["nombre"]), reverse=True)
 
     def _sincronizar_hechas(self, notas: list[dict]) -> None:
         """Lo marcado [x] en Pendientes o en el diario se marca también en la nota de la grabación."""
         hechas: dict[str, set[str]] = defaultdict(set)
-        indices = [self.pendientes] + [r for c in (self.diario, self.semanas, self.personas)
+        indices = [self.pendientes] + [r for c in (self.diario, self.semanas, self.personas, self.temas)
                                      if c.is_dir() for r in sorted(c.glob("*.md"))]
         for indice in indices:
             if indice.exists():
@@ -325,30 +375,31 @@ class Boveda:
                     n["ruta"].write_text(nuevo, encoding="utf-8")
                     n["texto"], n["tareas"] = nuevo, tareas_de(nuevo)
 
-    def actualizar_indices(self) -> None:
+    def actualizar_indices(self, hoy: date | None = None) -> None:
         """Regenera la nota de Pendientes y las notas diarias a partir de las grabaciones."""
         with _cerrojo_indices:
             notas = self._leer_notas()
             self._sincronizar_hechas(notas)
-            self._escribir_pendientes(notas)
+            self._escribir_pendientes(notas, hoy or date.today())
             self._escribir_diario(notas)
             self._actualizar_semanas(notas)
             self._actualizar_fichas(notas)
 
     def _actualizar_fichas(self, notas: list[dict]) -> None:
-        """En las fichas de personas escritas por la app, los pendientes se mantienen al día."""
-        from .fichas import bloque_pendientes, notas_de
+        """En las fichas de personas y temas escritas por la app, los pendientes se mantienen al día."""
+        from .fichas import TIPOS, bloque_pendientes, notas_de
 
-        if not self.personas.is_dir():
-            return
-        for ruta in self.personas.glob("*.md"):
-            texto = ruta.read_text(encoding="utf-8")
-            if GENERADO not in texto:
+        for tipo, carpeta in (("persona", self.personas), ("tema", self.temas)):
+            if not carpeta.is_dir():
                 continue
-            nombre = ruta.stem
-            bloque = bloque_pendientes(nombre, notas_de(nombre, notas))
-            patron = re.compile(r"^## Pendientes con .*?(?=^## )", re.S | re.M)
-            _escribir_si_cambia(ruta, patron.sub(lambda _: bloque + "\n\n", texto, count=1))
+            patron = re.compile(rf"^{re.escape(TIPOS[tipo]['pendientes'])}.*?(?=^## )", re.S | re.M)
+            for ruta in carpeta.glob("*.md"):
+                texto = ruta.read_text(encoding="utf-8")
+                if GENERADO not in texto:
+                    continue
+                nombre = ruta.stem
+                bloque = bloque_pendientes(nombre, notas_de(nombre, notas, tipo), tipo)
+                _escribir_si_cambia(ruta, patron.sub(lambda _: bloque + "\n\n", texto, count=1))
 
     def _actualizar_semanas(self, notas: list[dict]) -> None:
         """En los resúmenes semanales, solo la lista de pendientes se mantiene al día (sin volver a resumir)."""
@@ -366,18 +417,36 @@ class Boveda:
                            texto, count=1, flags=re.S | re.M)
             _escribir_si_cambia(ruta, nuevo)
 
-    def _escribir_pendientes(self, notas: list[dict]) -> None:
+    def _escribir_pendientes(self, notas: list[dict], hoy: date) -> None:
         partes = ["---\ntipo: pendientes\n" + GENERADO + "\n---\n# Pendientes",
                   "Se actualiza solo. Marca una tarea como hecha aquí, en la nota diaria o en la grabación: "
-                  "en menos de un minuto queda hecha en todas partes y sale de esta lista."]
-        abiertas = 0
+                  "en menos de un minuto queda hecha en todas partes y sale de esta lista. "
+                  "Para ponerle fecha a una, escribe al final 📅 y la fecha, p. ej. 📅 2026-12-15."]
+        grupos = {"⏰ Vencidas": [], "📌 Hoy": [], "🗓️ Esta semana": [], "📆 Más adelante": []}
+        sin_fecha = []
         for n in notas:
-            tareas = [x for ok, x in n["tareas"] if not ok]
+            tareas = []
+            for ok, x in n["tareas"]:
+                if ok:
+                    continue
+                d = fecha_tarea(x)
+                if d is None:
+                    tareas.append(x)
+                    continue
+                grupo = ("⏰ Vencidas" if d < hoy else "📌 Hoy" if d == hoy
+                         else "🗓️ Esta semana" if d <= hoy + timedelta(days=7) else "📆 Más adelante")
+                grupos[grupo].append((d, f"- [ ] {x} · desde [[{n['nombre']}|{n['fecha'].day} "
+                                         f"{_MESES[n['fecha'].month - 1][:3]}]]"))
             if tareas:
-                abiertas += len(tareas)
-                partes.append(f"### [[{n['nombre']}|{n['fecha']:%Y-%m-%d %H:%M} · {n['titulo']}]]\n"
-                              + "\n".join(f"- [ ] {x}" for x in tareas))
-        if not abiertas:
+                sin_fecha.append(f"### [[{n['nombre']}|{n['fecha']:%Y-%m-%d %H:%M} · {n['titulo']}]]\n"
+                                 + "\n".join(f"- [ ] {x}" for x in tareas))
+        con_fecha = [f"**{g}**\n" + "\n".join(l for _, l in sorted(lineas, key=lambda x: x[0]))
+                     for g, lineas in grupos.items() if lineas]
+        if con_fecha:
+            partes.append("## Con fecha\n\n" + "\n\n".join(con_fecha))
+        if sin_fecha:
+            partes.append("## Sin fecha\n\n" + "\n\n".join(sin_fecha))
+        if not con_fecha and not sin_fecha:
             partes.append("No hay pendientes abiertos.")
         partes.append(f"{MIS_NOTAS}\n\n{mis_notas_de(self.pendientes)}".rstrip())
         _escribir_si_cambia(self.pendientes, "\n\n".join(partes) + "\n")
@@ -403,16 +472,30 @@ class Boveda:
                       f"# {dia_largo(dia)}"]
             if navegacion:
                 partes.append(navegacion)
+            del_dia = sorted(por_dia[dia], key=lambda n: n["fecha"])
+            personales = [n for n in del_dia if n["clase"] == PERSONAL]
+            if personales:  # notas de voz propias: se leen aquí mismo, como un diario
+                voz = ["## Notas de voz"]
+                for n in personales:
+                    bloque = f"### [[{n['nombre']}|{n['fecha']:%H:%M} · {n['titulo']}]]"
+                    resumen = seccion(_FRONTMATTER.sub("", n["texto"]), "Resumen")
+                    if resumen:
+                        bloque += "\n" + resumen
+                    if n["tareas"]:
+                        bloque += "\n\n" + "\n".join(f"- [{'x' if ok else ' '}] {x}" for ok, x in n["tareas"])
+                    voz.append(bloque)
+                partes.append("\n\n".join(voz))
             grabaciones = ["## Grabaciones"]
-            for n in sorted(por_dia[dia], key=lambda n: n["fecha"]):
+            for n in (n for n in del_dia if n["clase"] != PERSONAL):
                 bloque = f"### [[{n['nombre']}|{n['fecha']:%H:%M} · {n['titulo']}]]"
                 if n["duracion"]:
                     bloque += f" ({n['duracion']})"
                 if n["tareas"]:
                     bloque += "\n" + "\n".join(f"- [{'x' if ok else ' '}] {x}" for ok, x in n["tareas"])
                 grabaciones.append(bloque)
-            if len(grabaciones) == 1:
-                grabaciones.append("Sin grabaciones.")
-            partes.append("\n\n".join(grabaciones))
+            if len(grabaciones) > 1 or not personales:
+                if len(grabaciones) == 1:
+                    grabaciones.append("Sin grabaciones.")
+                partes.append("\n\n".join(grabaciones))
             partes.append(f"{MIS_NOTAS}\n\n{mis_notas_de(ruta)}".rstrip())
             _escribir_si_cambia(ruta, "\n\n".join(partes) + "\n")

@@ -27,7 +27,10 @@ Lista de viñetas con las ideas principales. Si ayuda, añade la marca de tiempo
 Viñetas. Escribe "Ninguna" si no hubo.
 
 ## Tareas y pendientes
-Lista de casillas "- [ ] tarea (responsable, fecha)" con lo que se sepa. Escribe "Ninguna" si no hubo.
+Lista de casillas "- [ ] tarea (responsable)" con lo que se sepa. Si tiene fecha o plazo \
+("mañana", "el lunes", "fin de mes"), conviértelo a la fecha exacta contando desde la fecha de la \
+grabación y ponla al final así: "📅 2026-12-15". Si no hay fecha, no pongas nada. Escribe \
+"Ninguna" si no hubo.
 
 ## Preguntas abiertas
 Viñetas. Escribe "Ninguna" si no hubo.
@@ -42,6 +45,10 @@ Personas: nombres de las personas que hablan o se mencionan, separados por punto
 (sin las etiquetas HABLANTE_N). Escribe "Ninguna" si no hay.
 Temas: de 1 a 4 temas generales y reutilizables para clasificar esta nota entre muchas \
 grabaciones (p. ej. "Derecho laboral; Presupuesto 2027"), separados por punto y coma.
+Tipo: "nota personal" si es una sola persona hablando para sí misma (ideas, recordatorios, \
+reflexiones, pendientes); si no, "reunión", "conversación", "clase" o "entrevista".
+
+Si es una nota personal, escribe el resumen en primera persona, como una entrada de diario.
 
 Si la transcripción indica quién habla ("[mm:ss] Nombre: texto"), usa los nombres en el \
 resumen, las decisiones y los responsables de las tareas. Las etiquetas HABLANTE_N son \
