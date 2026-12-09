@@ -11,7 +11,7 @@ from pathlib import Path
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
-from .config import EXTENSIONES_AUDIO
+from .config import CARPETAS_SIN_GRABACIONES, EXTENSIONES_AUDIO
 from .avisos import Alertas, explicar
 from .gmail import Gmail
 from .mensajes import Mensajes
@@ -48,7 +48,7 @@ def es_audio(ruta: Path, base: Path | None = None) -> bool:
         partes = ruta.relative_to(base).parts if base else (ruta.name,)
     except ValueError:
         partes = (ruta.name,)
-    return not any(p.startswith(".") for p in partes)
+    return not any(p.startswith(".") or p.lower() in CARPETAS_SIN_GRABACIONES for p in partes)
 
 
 def esperar_estable(ruta: Path, segundos: float, intervalo: float = 1.0) -> bool:
@@ -199,6 +199,22 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
         log.info("Respaldo cifrado cada %s h en %s", config["respaldo"].get("cada_horas", 24),
                  config["respaldo"]["repositorio"])
     mensajes = Mensajes(config)
+    hilo_voces: list[threading.Thread] = []
+
+    def notas_de_voz() -> None:
+        """Transcribe en otro hilo las notas de voz de los chats; las grabaciones van primero."""
+        if not mensajes.pendientes or any(h.is_alive() for h in hilo_voces):
+            return
+
+        def trabajar():
+            try:
+                mensajes.transcribir_pendientes(procesador.motor, seguir=lambda: not pendientes)
+                mensajes.revisar()  # para que el texto aparezca ya en las notas
+            except Exception:
+                log.exception("No se pudieron transcribir las notas de voz de WhatsApp")
+
+        hilo_voces[:] = [threading.Thread(target=trabajar, daemon=True, name="notas-de-voz")]
+        hilo_voces[0].start()
     correo = Gmail(config)
     if correo.activo:
         log.info("Gmail: correos nuevos cada %s min en %s", config["gmail"].get("cada_minutos", 15), correo.carpeta)
@@ -219,6 +235,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
                 correo.en_segundo_plano(alertas)
                 try:
                     mensajes.revisar()
+                    notas_de_voz()
                 except Exception:
                     log.exception("No se pudieron pasar los mensajes de WhatsApp y Teams a Obsidian")
                 revisar_disco(config, alertas)

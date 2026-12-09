@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +18,7 @@ from .resumir import _mmss
 from .transcribir import Transcripcion, crear_motor
 
 log = logging.getLogger("transcriptor")
+_CERROJO_MOTOR = threading.Lock()
 
 # Grabadora Sony: "261206_1151.mp3" = 2026-12-06 11:51. Sirve cuando la copia no conserva la fecha
 # del archivo (la app de Android copia con la fecha de hoy).
@@ -49,6 +51,10 @@ class Procesador:
 
     @property
     def motor(self):
+        with _CERROJO_MOTOR:  # las notas de voz se transcriben en otro hilo: un solo modelo en memoria
+            return self._cargar_motor()
+
+    def _cargar_motor(self):
         if self._motor is None:
             cfg = dict(self.config["transcripcion"], palabras=self.con_voces)
             log.info("Cargando modelo %s (%s)...", cfg["modelo"], cfg["motor"])
