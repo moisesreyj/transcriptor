@@ -156,7 +156,10 @@ class Procesador:
         modelo = cfg_r["ollama"]["modelo"] if cfg_r.get("motor") == "ollama" else cfg_r["modelo"]
         log.info("Generando resumen y mapa conceptual con %s (%s) ...", modelo, cfg_r.get("motor", "claude"))
         bov = self.boveda()
-        extra = bov.pista(self._personas_conocidas()) if bov else ""
+        fecha = obsidian._fecha(destino)
+        extra = f"Fecha de la grabación: {obsidian.dia_largo(fecha.date())} ({fecha:%Y-%m-%d %H:%M})"
+        if bov and (pista := bov.pista(self._personas_conocidas())):
+            extra += "\n" + pista
         md = mod_resumir.resumir(t, cfg_r, nombre, self.cliente_claude, extra=extra)
         salida.guardar_resumen(md, destino)
         return self.a_obsidian(destino, md, t, nombre) if bov else None
@@ -339,7 +342,17 @@ class Procesador:
                 self.a_obsidian(carpeta, t=t)
         bov = self.boveda()
         if bov:
-            bov.quitar_ficha_sin_tocar(bov.personas, viejo, "persona")
+            vieja, nueva = bov.personas / f"{viejo}.md", bov.personas / f"{nuevo}.md"
+            if viejo.lower() == nuevo.lower() and vieja.exists() and (not nueva.exists() or nueva.samefile(vieja)):
+                # Solo cambian mayúsculas: en Windows es el mismo archivo; se renombra y se rehace la ficha
+                texto = vieja.read_text(encoding="utf-8")
+                vieja.rename(nueva)
+                nueva.write_text(re.sub(r"^huella: \w+", "huella: renombrada", texto, count=1, flags=re.M)
+                                 .replace(f"\n# {viejo}\n", f"\n# {nuevo}\n", 1), encoding="utf-8")
+            else:
+                bov.quitar_ficha_sin_tocar(bov.personas, viejo, "persona")
+            if carpetas:
+                bov._crear_ficha(bov.personas, nuevo, "persona")
         self.nota_de_voces()
         return carpetas
 
@@ -360,6 +373,51 @@ class Procesador:
             Fichas(self).revisar()
         except Exception:
             log.exception("No se pudieron actualizar las fichas de personas")
+
+    def fichas_temas(self) -> None:
+        """Rehace en Obsidian las fichas de los temas que aparecieron en grabaciones nuevas."""
+        from .fichas import Fichas
+
+        try:
+            Fichas(self, "tema").revisar()
+        except Exception:
+            log.exception("No se pudieron actualizar las fichas de temas")
+
+    def recordar_pendientes(self, ahora: datetime | None = None) -> bool:
+        """Una vez al día (desde `obsidian.hora_pendientes`), aviso con lo vencido y lo de hoy."""
+        bov = self.boveda()
+        ahora = ahora or datetime.now()
+        if bov is None or ahora.hour < self.config["obsidian"].get("hora_pendientes", 7):
+            return False
+        estado_ruta = self.salida / ".recordatorio.json"
+        try:
+            estado = json.loads(estado_ruta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            estado = {}
+        hoy = ahora.date()
+        if estado.get("ultimo") == hoy.isoformat():
+            return False
+        try:
+            vencidas, de_hoy = [], []
+            for n in bov._leer_notas():
+                for ok, x in n["tareas"]:
+                    d = None if ok else obsidian.fecha_tarea(x)
+                    if d and d < hoy:
+                        vencidas.append(x)
+                    elif d == hoy:
+                        de_hoy.append(x)
+            if vencidas or de_hoy:
+                partes = [f"{len(de_hoy)} para hoy"] if de_hoy else []
+                if vencidas:
+                    partes.append(f"{len(vencidas)} vencida(s)")
+                lista = [re.sub(r"\s*📅\s*\S+", "", x) for x in de_hoy + vencidas][:3]
+                self.avisar(f"📌 Pendientes: {', '.join(partes)}", " · ".join(lista), bov.pendientes,
+                            tipo="pendientes")
+        except Exception:
+            log.exception("No se pudo revisar los pendientes con fecha")
+        self.salida.mkdir(parents=True, exist_ok=True)
+        estado_ruta.write_text(json.dumps({"ultimo": hoy.isoformat()}), encoding="utf-8")
+        return bool(vencidas or de_hoy)
 
     def resumen_semanal(self) -> None:
         """Genera en Obsidian los resúmenes de las semanas que ya terminaron."""

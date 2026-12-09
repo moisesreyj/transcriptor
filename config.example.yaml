@@ -84,6 +84,7 @@ obsidian:
   nota_buscar: Buscar          # escribe "Buscar: ..." y aparecen los momentos exactos donde se dijo
   carpeta_semanas: Semanas     # un resumen por semana (AAAA-Wnn), generado el domingo
   hora_cierre_semana: 20       # hora del domingo en que se cierra la semana
+  hora_pendientes: 7           # cada día a esta hora, aviso al celular con lo vencido y lo de hoy
   incluir_transcripcion: true  # la transcripción completa, plegada al final de la nota
 
 # Mantener limpio: los audios ya procesados salen de la carpeta de entrada tras N días y se

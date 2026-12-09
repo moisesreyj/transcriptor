@@ -73,6 +73,7 @@ POR_DEFECTO: dict[str, Any] = {
         "nota_buscar": "Buscar",
         "carpeta_semanas": "Semanas",
         "hora_cierre_semana": 20,
+        "hora_pendientes": 7,
         "incluir_transcripcion": True,
     },
     "limpieza": {

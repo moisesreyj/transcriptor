@@ -118,7 +118,9 @@ class VocesObsidian:
                     if h.get("nombre"):
                         conocidas.setdefault(_clave(h["nombre"]), h["nombre"])
             original = conocidas.get(_clave(viejo))
-            destino = conocidas.get(_clave(nuevo)) or obsidian.nombre_valido(nuevo)
+            escrito = obsidian.nombre_valido(nuevo)
+            # "MAMÁ -> Mamá": el mismo nombre con otra escritura es cambiarle el nombre, tal cual se escribió
+            destino = escrito if _clave(nuevo) == _clave(viejo) else (conocidas.get(_clave(nuevo)) or escrito)
             if not original:
                 hechas.append(f"⚠️ No hay nadie llamado «{viejo}».")
             elif not destino or original == destino:

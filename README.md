@@ -157,12 +157,16 @@ Cada nota tiene:
 
 Además, la app mantiene dos tipos de nota que se regeneran solos:
 
-- **`Pendientes.md`**: todas las tareas abiertas de todas las grabaciones, agrupadas por grabación, de la más reciente a la más antigua.
+- **`Pendientes.md`**: todas las tareas abiertas. Arriba, **Con fecha**: vencidas, hoy, esta semana y más adelante. Abajo, **Sin fecha**: agrupadas por grabación, de la más reciente a la más antigua.
 - **`Diario/AAAA-MM-DD.md`**: una nota por día con sus grabaciones (hora, título, duración) y sus tareas, con enlaces al día anterior y al siguiente.
+
+**Fechas de las tareas.** Claude convierte los plazos que se dicen ("el lunes", "mañana", "fin de mes") en fechas exactas, contando desde el día de la grabación, y las escribe al final de la tarea así: `📅 2026-12-15`. Es el mismo formato del plugin Tasks de Obsidian. Tú también puedes ponerle fecha a cualquier tarea escribiéndole `📅` y la fecha. Cada día a las 7:00 (`obsidian.hora_pendientes`) llega un aviso al celular con lo que vence hoy y lo vencido, y al tocarlo se abre Pendientes.
+
+**Notas de voz personales.** Si la grabación es una sola persona hablando para sí misma (ideas, recordatorios, reflexiones), Claude la marca como nota personal y la resume en primera persona, como una entrada de diario. Si no lo dice, también cuenta como personal una grabación de hasta 20 minutos con una sola voz. Esas notas llevan la propiedad `clase: "nota personal"` y la etiqueta `#nota-de-voz`, y en el diario del día aparecen arriba, en **Notas de voz**, con su resumen completo. Las reuniones y conversaciones siguen en **Grabaciones**. Para clasificar las notas que ya tenías, ejecuta `python -m transcriptor obsidian`.
 
 Si marcas una tarea como hecha (`[x]`) en Pendientes, en el diario o en la grabación, en menos de un minuto queda hecha en la nota de la grabación y sale de Pendientes. También cuentan las casillas que agregues en `## Mis notas` de una grabación. Lo que escribas en `## Mis notas` de Pendientes o del diario se conserva. Si ya tenías una nota diaria escrita a mano, su contenido pasa a `## Mis notas`.
 
-### Fichas de personas
+### Fichas de personas y de temas
 
 Cada ficha de `Personas/` se escribe sola cuando esa persona aparece en una grabación nueva. El modelo redacta tres partes, a partir de los resúmenes de sus 30 grabaciones más recientes:
 
@@ -176,11 +180,21 @@ La app agrega:
 - **Sus grabaciones**.
 - Sus temas, en las propiedades.
 
+Cada ficha de `Temas/` se escribe igual, pero solo cuando el tema sale en dos o más grabaciones. Tiene estas partes:
+
+- **En pocas palabras**: de qué se trata y en qué va.
+- **Cómo ha ido**: lo que pasó, fecha por fecha, con enlaces.
+- **Decisiones**.
+- **Preguntas abiertas**.
+- **Pendientes del tema**: todas las tareas abiertas de esas grabaciones.
+- Sus grabaciones y sus personas.
+
 Lo que escribas en `## Mis notas` se conserva. Si ya habías escrito algo en una ficha, pasa a `## Mis notas`.
 
 ```powershell
-python -m transcriptor fichas            # rehacer las que tienen grabaciones nuevas
-python -m transcriptor fichas "MAMÁ"     # rehacer ya una ficha
+python -m transcriptor fichas                          # rehacer las que tienen grabaciones nuevas
+python -m transcriptor fichas "MAMÁ"                   # rehacer ya una ficha
+python -m transcriptor fichas "Herencia y propiedad"   # también sirve con un tema
 ```
 
 ### Resumen semanal
@@ -221,7 +235,7 @@ Desde la terminal:
 python -m transcriptor preguntar "¿Qué tareas quedaron pendientes esta semana?"
 ```
 
-Claude propone las personas y los temas de cada grabación. La app le pasa los temas y las personas que ya existen en la bóveda para que **reutilice los mismos nombres** y no aparezcan "Presupuesto" y "Presupuestos" como temas distintos. Las fichas de `Personas/` y `Temas/` se crean una sola vez y luego son tuyas: nunca se sobrescriben. Puedes renombrarlas o fusionarlas en Obsidian, que actualiza los enlaces solo.
+Claude propone las personas y los temas de cada grabación. La app le pasa los temas y las personas que ya existen en la bóveda para que **reutilice los mismos nombres** y no aparezcan "Presupuesto" y "Presupuestos" como temas distintos. Las fichas de `Personas/` y `Temas/` se crean vacías una sola vez; después la app solo las rehace como se explica en *Fichas de personas y de temas*, y lo que escribas en `## Mis notas` se conserva. Puedes renombrarlas o fusionarlas en Obsidian, que actualiza los enlaces solo.
 
 ```powershell
 python -m transcriptor obsidian              # pasar a la bóveda lo que ya estaba procesado
@@ -294,7 +308,7 @@ Al etiquetar: **Enter** acepta la sugerencia (o lo deja para después), **`-`** 
 
 Si la bóveda de Obsidian está activa, la nota **`Voces por nombrar.md`** lista cada voz sin nombre con un audio corto para escucharla, lo que dijo y una línea `Nombre:`. Escribe ahí el nombre, **`sí`** para aceptar la sugerencia o **`-`** para ignorar la voz. Mientras `vigilar` esté corriendo, en menos de un minuto se aplica igual que con `etiquetar`: se guarda la huella de voz, se regeneran la transcripción y el resumen, y la voz sale de la lista. Si escribes un nombre que ya existe sin tildes o con otras mayúsculas ("moises rey"), se usa el nombre que ya existe. Los audios están en `Voces/` y se borran cuando la voz ya tiene nombre.
 
-**Unir personas.** Al final de esa misma nota está la sección **Unir personas**. Si alguien quedó con dos nombres, escribe `Unir: Juan -> Juan Pérez` (sirven `->` o `→`, y no importan las tildes). En menos de un minuto queda como una sola persona: huella de voz, grabaciones, resúmenes y fichas. Es lo mismo que `voces --unir` en el PC. La nota muestra el resultado de las últimas uniones.
+**Unir personas.** Al final de esa misma nota está la sección **Unir personas**. Si alguien quedó con dos nombres, escribe `Unir: Juan -> Juan Pérez` (sirven `->` o `→`, y no importan las tildes). Para cambiar solo cómo se escribe un nombre, por ejemplo `Unir: MAMÁ -> Mamá`, se usa tal cual lo escribiste. En menos de un minuto queda como una sola persona: huella de voz, grabaciones, resúmenes y fichas. Es lo mismo que `voces --unir` en el PC. La nota muestra el resultado de las últimas uniones.
 
 ### Consejos
 
