@@ -1,5 +1,6 @@
 """Pruebas de los mensajes de WhatsApp y Teams en la bóveda."""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -85,6 +86,64 @@ class PruebasLeer(unittest.TestCase):
         todos = mod.unir([avisado, avisado, nuevo], exportados)
         self.assertEqual(len(todos), 4)
         self.assertEqual(todos[-1].texto, "¿y mañana?")
+
+
+class PruebasVocesSueltas(unittest.TestCase):
+    """Notas de voz que la app copia de la carpeta de WhatsApp, sin exportar el chat."""
+
+    def aviso(self, chat, *hora, texto="🎤 Mensaje de voz (0:12)"):
+        return mod.Mensaje("WhatsApp", chat, chat, texto, datetime(*hora))
+
+    def test_asigna_al_aviso_mas_cercano(self):
+        mama = self.aviso("Mamá", 2026, 12, 9, 7, 30, 5)
+        juan = self.aviso("Juan", 2026, 12, 9, 9, 0, 0)
+        texto = mod.Mensaje("WhatsApp", "Mamá", "Mamá", "hola", datetime(2026, 12, 9, 7, 30, 0))
+        sueltos = [("PTT-20261209-WA0001.opus", datetime(2026, 12, 9, 7, 30, 9), None),
+                   ("PTT-20261209-WA0002.opus", datetime(2026, 12, 9, 8, 59, 40), None)]
+        self.assertEqual(mod.asignar_voces(sueltos, [texto, mama, juan]), [])
+        self.assertEqual((mama.audio, juan.audio, texto.audio),
+                         ("PTT-20261209-WA0001.opus", "PTT-20261209-WA0002.opus", ""))
+
+    def test_sin_aviso_o_lejos_queda_sin_chat(self):
+        mama = self.aviso("Mamá", 2026, 12, 9, 7, 30)
+        sueltos = [("PTT-20261209-WA0001.opus", datetime(2026, 12, 9, 7, 40), None)]
+        (suelto,) = mod.asignar_voces(sueltos, [mama])
+        self.assertEqual(mama.audio, "")
+        self.assertEqual((suelto.chat, suelto.audio, suelto.momento),
+                         (mod.SIN_CHAT, "PTT-20261209-WA0001.opus", datetime(2026, 12, 9, 7, 40)))
+
+    def test_dos_chats_a_la_vez_no_adivina(self):
+        mama = self.aviso("Mamá", 2026, 12, 9, 7, 30, 0)
+        juan = self.aviso("Juan", 2026, 12, 9, 7, 30, 4)
+        sueltos = [("PTT-20261209-WA0001.opus", datetime(2026, 12, 9, 7, 30, 2), None)]
+        self.assertEqual([m.chat for m in mod.asignar_voces(sueltos, [mama, juan])], [mod.SIN_CHAT])
+        self.assertEqual((mama.audio, juan.audio), ("", ""))
+
+    def test_dos_audios_del_mismo_chat(self):
+        a = self.aviso("Mamá", 2026, 12, 9, 7, 30, 0)
+        b = self.aviso("Mamá", 2026, 12, 9, 7, 30, 50)
+        sueltos = [("PTT-20261209-WA0001.opus", datetime(2026, 12, 9, 7, 30, 3), None),
+                   ("PTT-20261209-WA0002.opus", datetime(2026, 12, 9, 7, 30, 52), None)]
+        self.assertEqual(mod.asignar_voces(sueltos, [a, b]), [])
+        self.assertEqual((a.audio, b.audio), ("PTT-20261209-WA0001.opus", "PTT-20261209-WA0002.opus"))
+
+    def test_aviso_en_ingles(self):
+        self.assertTrue(mod.es_aviso_de_voz(self.aviso("Juan", 2026, 12, 9, 7, 30, texto="Voice message (0:03)")))
+        self.assertFalse(mod.es_aviso_de_voz(self.aviso("Juan", 2026, 12, 9, 7, 30, texto="te mando un audio luego")))
+
+    def test_hora_del_archivo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta = Path(tmp) / "PTT-20261209-WA0001.opus"
+            ruta.write_bytes(b"x")
+            hora = datetime(2026, 12, 9, 7, 30, 9)
+            os.utime(ruta, (hora.timestamp(), hora.timestamp()))
+            self.assertEqual(mod.hora_de_audio(ruta, {}), (hora, hora.date()))
+            # La que anotó la app manda sobre la fecha de modificación (que cambia al copiar)
+            otra = datetime(2026, 12, 9, 21, 0)
+            self.assertEqual(mod.hora_de_audio(ruta, {ruta.name: otra}), (otra, otra.date()))
+            # Si no coincide con la fecha del nombre, solo se sabe el día
+            self.assertEqual(mod.hora_de_audio(ruta, {ruta.name: datetime(2026, 12, 20, 8, 0)}),
+                             (None, datetime(2026, 12, 9).date()))
 
 
 class PruebasBoveda(unittest.TestCase):
@@ -177,6 +236,62 @@ class PruebasBoveda(unittest.TestCase):
         entrada = self.cfg["carpeta_entrada"]
         self.assertFalse(es_audio(self.celular / "whatsapp" / "audios" / "PTT-1.opus", entrada))
         self.assertTrue(es_audio(self.celular / "Grabación 1.m4a", entrada))
+
+    def audio_suelto(self, nombre, hora):
+        """Lo que hace la app: copia el audio y anota su hora original en notas_de_voz.jsonl."""
+        carpeta = self.celular / "whatsapp" / "audios"
+        carpeta.mkdir(exist_ok=True)
+        (carpeta / nombre).write_bytes(b"audio")
+        with open(carpeta / mod.INDICE, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"archivo": nombre, "ts": ms(*hora)}) + "\n")
+
+    def test_notas_de_voz_sin_exportar(self):
+        self.anotar(app="WhatsApp", chat="Mamá", grupo=False, de="Mamá", texto="🎤 Mensaje de voz (0:12)",
+                    ts=ms(2026, 12, 9, 7, 30, 4))
+        self.audio_suelto("PTT-20261209-WA0001.opus", (2026, 12, 9, 7, 30, 10))
+        self.audio_suelto("PTT-20261209-WA0002.opus", (2026, 12, 9, 22, 15, 0))  # una que envié yo
+        me = mod.Mensajes(self.cfg)
+        me.revisar()
+        self.assertEqual(me.pendientes, ["PTT-20261209-WA0001.opus", "PTT-20261209-WA0002.opus"])
+
+        class Motor:
+            def transcribir(self, ruta):
+                return type("T", (), {"texto": f"texto de {Path(ruta).stem[-6:]}"})()
+
+        me.transcribir_pendientes(Motor())
+        me.revisar()
+        mama = (self.notas / "WhatsApp/Mamá/Mamá 2026-12-09.md").read_text(encoding="utf-8")
+        self.assertIn("- **07:30** Mamá: 🎤 Mensaje de voz (0:12)\n  > 🎤 texto de WA0001", mama)
+        sin_chat = (self.notas / f"WhatsApp/{mod.SIN_CHAT}/{mod.SIN_CHAT} 2026-12-09.md").read_text(encoding="utf-8")
+        self.assertIn("- **22:15** Nota de voz (PTT-20261209-WA0002.opus)\n  > 🎤 texto de WA0002", sin_chat)
+        self.assertNotIn("WA0001", sin_chat)
+
+    def test_no_duplica_las_del_chat_exportado(self):
+        # Llegó como notificación, la app copió el audio y después se exportó el chat con archivos
+        self.anotar(app="WhatsApp", chat="Mamá", grupo=False, de="Mamá", texto="🎤 Mensaje de voz (0:12)",
+                    ts=ms(2026, 12, 9, 7, 30, 4))
+        self.audio_suelto("PTT-20261209-WA0003.opus", (2026, 12, 9, 7, 30, 10))
+        chat = ANDROID + "9/12/26, 7:30 - Mamá: ‎PTT-20261209-WA0003.opus (archivo adjunto)\n"
+        (self.celular / "whatsapp" / "Chat de WhatsApp con Mamá.txt").write_text(chat, encoding="utf-8")
+        me = mod.Mensajes(self.cfg)
+        cambiadas = me.revisar()
+        self.assertFalse(any(mod.SIN_CHAT in p.name for p in cambiadas))
+        mama = (self.notas / "WhatsApp/Mamá/Mamá 2026-12-09.md").read_text(encoding="utf-8")
+        self.assertEqual(mama.count("🎤"), 1)  # solo el "(transcribiendo...)" del mensaje exportado
+        self.assertNotIn("Mensaje de voz", mama)
+        self.assertEqual(me.pendientes, ["PTT-20261209-WA0003.opus"])
+
+    def test_exportado_sin_archivos_usa_el_audio_copiado(self):
+        self.anotar(app="WhatsApp", chat="Mamá", grupo=False, de="Mamá", texto="🎤 Mensaje de voz (0:12)",
+                    ts=ms(2026, 12, 9, 7, 30, 4))
+        self.audio_suelto("PTT-20261209-WA0003.opus", (2026, 12, 9, 7, 30, 10))
+        chat = ANDROID + "9/12/26, 7:30 - Mamá: ‎audio omitido\n"
+        (self.celular / "whatsapp" / "Chat de WhatsApp con Mamá.txt").write_text(chat, encoding="utf-8")
+        me = mod.Mensajes(self.cfg)
+        me.revisar()
+        mama = (self.notas / "WhatsApp/Mamá/Mamá 2026-12-09.md").read_text(encoding="utf-8")
+        self.assertIn("- **07:30** Mamá: audio omitido\n  > 🎤 *(transcribiendo...)*", mama)
+        self.assertNotIn("Mensaje de voz", mama)
 
     def test_ignora_ocultos_y_otras_carpetas(self):
         (self.celular / "whatsapp" / ".Chat de WhatsApp con X.txt.parcial").write_text(ANDROID, encoding="utf-8")

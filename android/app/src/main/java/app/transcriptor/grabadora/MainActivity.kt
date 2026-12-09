@@ -21,6 +21,7 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
     private lateinit var importador: Importador
     private lateinit var avisos: Avisos
+    private lateinit var voz: NotasDeVoz
     private lateinit var estado: TextView
     private lateinit var resumen: TextView
     @Volatile private var ocupado = false
@@ -29,6 +30,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         importador = Importador(this)
         avisos = Avisos(this)
+        voz = NotasDeVoz(this)
 
         val m = (16 * resources.displayMetrics.density).toInt()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(m, m * 2, m, m) }
@@ -43,6 +45,8 @@ class MainActivity : Activity() {
         boton("Avisos: elegir la carpeta de la bóveda (Segundo cerebro)") { elegirCarpeta(PEDIR_BOVEDA) }
         boton("Revisar avisos ahora") { revisarAvisos() }
         boton("Mensajes de WhatsApp y Teams: dar acceso a notificaciones") { activarMensajes() }
+        boton("Notas de voz de WhatsApp: elegir su carpeta (WhatsApp Voice Notes)") { elegirCarpeta(PEDIR_VOZ, NotasDeVoz.INICIAL) }
+        boton("Copiar notas de voz ahora") { copiarVoz() }
         setContentView(ScrollView(this).apply { addView(col) })
 
         actualizar(null)
@@ -50,7 +54,24 @@ class MainActivity : Activity() {
             Avisos.programar(this)
             pedirPermisoNotificaciones()
         }
+        if (voz.carpeta != null) NotasDeVoz.programar(this)
         manejar(intent)
+    }
+
+    private fun copiarVoz() {
+        if (voz.carpeta == null || importador.destino == null) {
+            actualizar("Primero elige la carpeta de destino y la de notas de voz de WhatsApp.")
+            return
+        }
+        thread {
+            val texto = try {
+                val n = voz.copiar()
+                if (n == 0) "No hay notas de voz nuevas." else "🎤 $n nota(s) de voz copiada(s): el PC las transcribe."
+            } catch (e: Exception) {
+                "⚠️ No pude copiar las notas de voz: ${e.message ?: e}"
+            }
+            runOnUiThread { actualizar(texto) }
+        }
     }
 
     private fun pedirPermisoNotificaciones() {
@@ -109,11 +130,13 @@ class MainActivity : Activity() {
         if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) importar(esperarMontaje = true)
     }
 
-    private fun elegirCarpeta(codigo: Int) {
-        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+    private fun elegirCarpeta(codigo: Int, inicial: Uri? = null) {
+        val pedir = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-        ), codigo)
+        )
+        if (inicial != null) pedir.putExtra(DocumentsContract.EXTRA_INITIAL_URI, inicial)
+        startActivityForResult(pedir, codigo)
     }
 
     @Deprecated("API de Activity sin AndroidX")
@@ -135,6 +158,20 @@ class MainActivity : Activity() {
                     )
                 }
             }
+            return
+        }
+        if (codigo == PEDIR_VOZ) {
+            if (!NotasDeVoz.esCarpetaDeVoz(uri)) {
+                actualizar(
+                    "⚠️ Esa no es la carpeta de notas de voz. Elige Android → media → com.whatsapp → WhatsApp → " +
+                        "Media → WhatsApp Voice Notes (la carpeta entera, no una semana) y toca \"Usar esta carpeta\"."
+                )
+                return
+            }
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            voz.carpeta = uri.toString()
+            NotasDeVoz.programar(this)
+            copiarVoz()
             return
         }
         // El destino tiene que estar en el celular, no en la grabadora (y al revés)
@@ -202,8 +239,9 @@ class MainActivity : Activity() {
         val destino = importador.destino?.let { nombreCorto(Uri.parse(it)) } ?: "(sin elegir)"
         val boveda = avisos.boveda?.let { nombreCorto(Uri.parse(it)) } ?: "(sin elegir: sin avisos)"
         val mensajes = if (CapturaMensajes.activa(this)) "sí" else "no (toca el botón de WhatsApp y Teams)"
+        val notasVoz = if (voz.carpeta != null) "sí, cada 15 minutos" else "no (elige su carpeta)"
         resumen.text = "Grabadoras guardadas: ${importador.origenes.size}\nDestino: $destino\nBóveda (avisos): $boveda\n" +
-            "Mensajes de WhatsApp y Teams: $mensajes\n\n" +
+            "Mensajes de WhatsApp y Teams: $mensajes\nNotas de voz de WhatsApp: $notasVoz\n\n" +
             "Las grabaciones se copian al destino; Syncthing las envía al PC y allá se transcriben. " +
             "Lo copiado hace más de ${Importador.DIAS_BORRAR} días se borra de la grabadora.\n\n" +
             "Chats completos: en WhatsApp, abre el chat → ⋮ → Más → Exportar chat → Incluir archivos (para transcribir sus audios) → Segundo cerebro."
@@ -223,6 +261,7 @@ class MainActivity : Activity() {
         private const val PEDIR_DESTINO = 2
         private const val PEDIR_BOVEDA = 3
         private const val PEDIR_PERMISO = 4
+        private const val PEDIR_VOZ = 5
         private const val PERMISO_AVISOS = "android.permission.POST_NOTIFICATIONS"
     }
 }

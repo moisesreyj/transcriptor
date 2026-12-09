@@ -62,5 +62,11 @@
             android:name=".AvisosJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Copia cada 15 min las notas de voz nuevas de WhatsApp al destino -->
+        <service
+            android:name=".NotasDeVozJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>
