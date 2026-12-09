@@ -13,28 +13,44 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /**
- * Notas de voz de WhatsApp sin exportar el chat: cada 15 minutos copia las nuevas de la carpeta
- * `Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes` (una subcarpeta por semana)
- * a `<destino>/whatsapp/audios/`. Syncthing las lleva al PC, que las transcribe y busca su chat
- * con la hora de la notificación "🎤 Mensaje de voz".
+ * Notas de voz y fotos de WhatsApp sin exportar el chat: cada 15 minutos copia las nuevas de las
+ * carpetas de WhatsApp al destino. Syncthing las lleva al PC, que busca su chat con la hora de la
+ * notificación ("🎤 Mensaje de voz", "📷 Foto").
  *
- * Al copiar se pierde la fecha de modificación, así que la hora original de cada audio queda en
- * `<destino>/whatsapp/audios/notas_de_voz.jsonl` (`{"archivo": ..., "ts": ...}`).
+ * - Notas de voz: `Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes` (una subcarpeta
+ *   por semana) → `<destino>/whatsapp/audios/`. Todas: el PC las transcribe.
+ * - Fotos: `.../Media/WhatsApp Images` (las recibidas; `Sent` y `Private` no) →
+ *   `<destino>/whatsapp/imagenes/`. Solo las que llegaron con el aviso de una foto de un chat elegido
+ *   en [ChatsConArchivos]: las de los demás chats no salen del celular.
+ *
+ * Al copiar se pierde la fecha de modificación, así que la hora original de cada archivo queda en
+ * `<carpeta>/<indice>` (`{"archivo": ..., "ts": ...}`).
  */
-class NotasDeVoz(private val context: Context) {
-    private val prefs = context.getSharedPreferences("notas_de_voz", Context.MODE_PRIVATE)
+class MediosWhatsApp(private val context: Context, val tipo: Tipo) {
+    class Tipo(
+        val clave: String,
+        val carpeta: String,
+        val indice: String,
+        val extensiones: Set<String>,
+        val porSemana: Boolean,
+        val inicial: Uri,
+        val sufijo: String,
+        val soloElegidos: Boolean,
+    )
+
+    private val prefs = context.getSharedPreferences(tipo.clave, Context.MODE_PRIVATE)
     private val resolver = context.contentResolver
 
-    /** Carpeta "WhatsApp Voice Notes" elegida con el selector de Android. */
+    /** Carpeta de WhatsApp elegida con el selector de Android. */
     var carpeta: String?
         get() = prefs.getString("carpeta", null)
         set(v) {
-            // Al elegirla, solo se copian las de la última semana: no todo el historial
+            // Al elegirla, solo se copian los de la última semana: no todo el historial
             prefs.edit().putString("carpeta", v)
                 .putLong("desde", System.currentTimeMillis() - DIAS_ATRAS * DIA).apply()
         }
 
-    /** Ya copiadas: nombre → hora del audio. Se olvidan las de hace más de [DIAS_RECORDAR] días. */
+    /** Ya copiados: nombre → hora. Se olvidan los de hace más de [DIAS_RECORDAR] días. */
     private fun copiadas(): MutableMap<String, Long> =
         prefs.getString("copiadas", "")!!.split('\n').mapNotNull { linea ->
             val partes = linea.split('\t')
@@ -47,7 +63,7 @@ class NotasDeVoz(private val context: Context) {
         ).apply()
     }
 
-    data class Audio(val nombre: String, val uri: Uri, val ts: Long)
+    data class Archivo(val nombre: String, val uri: Uri, val ts: Long)
 
     private fun hijos(arbol: Uri, docId: String): List<Triple<String, String, Pair<String, Long>>> {
         val cols = arrayOf(
@@ -61,18 +77,19 @@ class NotasDeVoz(private val context: Context) {
         return res
     }
 
-    /** Audios de la carpeta (y de sus subcarpetas semanales) modificados desde `desde`. */
-    fun audios(desde: Long): List<Audio> {
+    /** Archivos de la carpeta (y de sus subcarpetas semanales, si las tiene) modificados desde `desde`. */
+    fun archivos(desde: Long): List<Archivo> {
         val arbol = Uri.parse(carpeta ?: return emptyList())
-        val res = mutableListOf<Audio>()
+        val res = mutableListOf<Archivo>()
         fun recorrer(docId: String, nivel: Int) {
             for ((id, nombre, info) in hijos(arbol, docId)) {
-                val (tipo, ts) = info
+                val (mime, ts) = info
                 if (nombre.startsWith(".")) continue  // .nomedia, archivos a medio descargar
-                if (tipo == Document.MIME_TYPE_DIR) {
-                    if (nivel == 0 && (ts == 0L || ts >= desde)) recorrer(id, 1)  // semanas viejas: no cambian
-                } else if (nombre.substringAfterLast('.', "").lowercase() in RecibirChat.AUDIOS && ts >= desde) {
-                    res += Audio(nombre, DocumentsContract.buildDocumentUriUsingTree(arbol, id), ts)
+                if (mime == Document.MIME_TYPE_DIR) {
+                    // Semanas viejas: no cambian. "Sent" y "Private" de las fotos: no se copian
+                    if (tipo.porSemana && nivel == 0 && (ts == 0L || ts >= desde)) recorrer(id, 1)
+                } else if (nombre.substringAfterLast('.', "").lowercase() in tipo.extensiones && ts >= desde) {
+                    res += Archivo(nombre, DocumentsContract.buildDocumentUriUsingTree(arbol, id), ts)
                 }
             }
         }
@@ -80,7 +97,7 @@ class NotasDeVoz(private val context: Context) {
         return res.sortedBy { it.ts }
     }
 
-    /** Copia las notas de voz nuevas al destino. Devuelve cuántas copió. */
+    /** Copia los archivos nuevos al destino. Devuelve cuántos copió. */
     @Synchronized
     fun copiar(): Int {
         if (carpeta == null) return 0
@@ -89,20 +106,23 @@ class NotasDeVoz(private val context: Context) {
         val ahora = System.currentTimeMillis()
         val limite = maxOf(prefs.getLong("desde", 0), ahora - DIAS_RECORDAR * DIA)
         val copiadas = copiadas()
+        val avisos = if (tipo.soloElegidos) ChatsConArchivos.avisosDeFoto(context) else emptyList()
         var n = 0
         try {
-            for (a in audios(limite)) {
+            for (a in archivos(limite)) {
                 if (a.nombre in copiadas) continue
                 if (a.ts > ahora - RECIENTE) continue  // puede estar descargándose: en la próxima vuelta
+                // Fotos: solo si llegó el aviso de una foto de un chat elegido a esa misma hora
+                if (tipo.soloElegidos && avisos.none { kotlin.math.abs(it - a.ts) <= VENTANA }) continue
                 // Si ya llegó con un chat exportado, no se copia otra vez, pero sí se anota su hora
-                if (!buzon.existe(CARPETA, a.nombre)) {
-                    val destino = buzon.archivo(CARPETA, a.nombre)
+                if (!buzon.existe(tipo.carpeta, a.nombre)) {
+                    val destino = buzon.archivo(tipo.carpeta, a.nombre)
                     resolver.openInputStream(a.uri)!!.use { ent ->
                         resolver.openOutputStream(destino, "wt")!!.use { sal -> ent.copyTo(sal, 1 shl 16) }
                     }
                     n++
                 }
-                buzon.agregar(CARPETA, INDICE, JSONObject().put("archivo", a.nombre).put("ts", a.ts).toString() + "\n")
+                buzon.agregar(tipo.carpeta, tipo.indice, JSONObject().put("archivo", a.nombre).put("ts", a.ts).toString() + "\n")
                 copiadas[a.nombre] = a.ts
             }
         } finally {
@@ -111,23 +131,34 @@ class NotasDeVoz(private val context: Context) {
         return n
     }
 
+    /** ¿Es la carpeta pedida (de WhatsApp o WhatsApp Business), y no una subcarpeta suelta? */
+    fun esLaCarpeta(arbol: Uri) = DocumentsContract.getTreeDocumentId(arbol).endsWith(tipo.sufijo)
+
     companion object {
         private const val TRABAJO = 2
         private const val DIA = 24 * 60 * 60 * 1000L
         private const val DIAS_ATRAS = 7L
         private const val DIAS_RECORDAR = 60L
         private const val RECIENTE = 60 * 1000L
-        const val CARPETA = "whatsapp/audios"
-        const val INDICE = "notas_de_voz.jsonl"
+        /** Entre el aviso de la foto y el archivo (la foto se descarga al llegar el mensaje). */
+        const val VENTANA = 2 * 60 * 1000L
 
-        /** Donde WhatsApp guarda las notas de voz (Android 11 en adelante); el selector abre ahí. */
-        val INICIAL: Uri = DocumentsContract.buildDocumentUri(
-            "com.android.externalstorage.documents",
-            "primary:Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes",
+        private fun inicial(carpeta: String): Uri = DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents", "primary:Android/media/com.whatsapp/WhatsApp/Media/$carpeta",
         )
 
-        /** ¿Es la carpeta de notas de voz (de WhatsApp o WhatsApp Business), y no una semana suelta? */
-        fun esCarpetaDeVoz(arbol: Uri) = DocumentsContract.getTreeDocumentId(arbol).endsWith("Voice Notes")
+        val VOZ = Tipo(
+            clave = "notas_de_voz", carpeta = "whatsapp/audios", indice = "notas_de_voz.jsonl",
+            extensiones = RecibirChat.AUDIOS, porSemana = true, inicial = inicial("WhatsApp Voice Notes"),
+            sufijo = "Voice Notes", soloElegidos = false,
+        )
+        val FOTOS = Tipo(
+            clave = "fotos", carpeta = "whatsapp/imagenes", indice = "imagenes.jsonl",
+            extensiones = setOf("jpg", "jpeg", "png", "webp", "gif", "heic"), porSemana = false,
+            inicial = inicial("WhatsApp Images"), sufijo = "Images", soloElegidos = true,
+        )
+
+        fun todos(context: Context) = listOf(MediosWhatsApp(context, VOZ), MediosWhatsApp(context, FOTOS))
 
         /** Revisión cada 15 minutos (lo mínimo que permite Android), también tras reiniciar el celular. */
         fun programar(context: Context) {
@@ -143,11 +174,14 @@ class NotasDeVoz(private val context: Context) {
     }
 }
 
+/** Copia las notas de voz y las fotos nuevas (el nombre se mantiene por el manifiesto). */
 class NotasDeVozJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         thread {
-            runCatching { NotasDeVoz(this).copiar() }
-                .onFailure { android.util.Log.w("transcriptor", "No se pudieron copiar las notas de voz", it) }
+            for (m in MediosWhatsApp.todos(this)) {
+                runCatching { m.copiar() }
+                    .onFailure { android.util.Log.w("transcriptor", "No se pudo copiar de WhatsApp (${m.tipo.clave})", it) }
+            }
             jobFinished(params, false)
         }
         return true

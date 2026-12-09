@@ -203,15 +203,17 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
 
     def notas_de_voz() -> None:
         """Transcribe en otro hilo las notas de voz de los chats; las grabaciones van primero."""
-        if not mensajes.pendientes or any(h.is_alive() for h in hilo_voces):
+        if not (mensajes.pendientes or mensajes.fotos_pendientes) or any(h.is_alive() for h in hilo_voces):
             return
 
         def trabajar():
             try:
-                mensajes.transcribir_pendientes(procesador.motor, seguir=lambda: not pendientes)
+                if mensajes.pendientes:
+                    mensajes.transcribir_pendientes(procesador.motor, seguir=lambda: not pendientes)
+                mensajes.describir_pendientes()  # fotos: con Claude, no ocupa el PC
                 mensajes.revisar()  # para que el texto aparezca ya en las notas
             except Exception:
-                log.exception("No se pudieron transcribir las notas de voz de WhatsApp")
+                log.exception("No se pudieron transcribir las notas de voz o describir las fotos de WhatsApp")
 
         hilo_voces[:] = [threading.Thread(target=trabajar, daemon=True, name="notas-de-voz")]
         hilo_voces[0].start()

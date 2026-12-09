@@ -12,6 +12,12 @@ Llegan del celular por Syncthing, dentro de la carpeta de entrada:
   carpeta de WhatsApp. No traen chat: se buscan en el aviso "🎤 Mensaje de voz" de la misma hora
   (``notas_de_voz.jsonl`` guarda la hora original de cada una). Si no se sabe de qué chat son,
   quedan en la nota "Notas de voz sin chat" del día.
+- ``whatsapp/imagenes/``: fotos que la app copia sola de la carpeta de WhatsApp, solo las que
+  llegaron con el aviso "📷 Foto" de un chat elegido (``whatsapp/chats_con_archivos.json``). Se
+  ponen en el aviso de la misma hora (``imagenes.jsonl`` guarda la hora original); si no se sabe
+  de qué chat son, no se guardan.
+- ``whatsapp/archivos/<chat>/``: fotos, videos y documentos de los chats que la persona eligió en
+  la app. Se copian a la bóveda, junto a las notas del chat, y se muestran en el mensaje.
 
 Si un mensaje está en los dos, queda el del chat exportado. Las notas se rehacen cuando cambia
 alguno de esos archivos.
@@ -21,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 import tempfile
 import threading
 import zipfile
@@ -39,14 +46,30 @@ _ESPACIOS = {0x202F: " ", 0x00A0: " "}
 # 8/12/26, 20:30 - Ana: hola      |  [8/12/26, 8:30:15 p. m.] Ana: hola
 AUDIOS = {".opus", ".ogg", ".m4a", ".mp3", ".aac", ".amr", ".wav"}
 # "PTT-20261208-WA0003.opus (archivo adjunto)"  |  "<adjunto: 00000012-AUDIO-2026-12-08-20-30-15.opus>"
-_ADJUNTO = re.compile(r"([^\s<>:/\\]+\.(?:opus|ogg|m4a|mp3|aac|amr|wav))\b", re.I)
+_ADJUNTO = re.compile(
+    r"^\s*(?:(?P<android>[^\n<>:/\\]+?\.[A-Za-z0-9]{2,5}) \((?:archivo adjunto|file attached)\)"
+    r"|<(?:adjunto|attached): (?P<ios>[^\n<>:/\\]+?)>)", re.I)
+# Lo que Obsidian puede mostrar dentro de la nota (el resto queda como enlace)
+EMBEBIBLES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif",
+              ".mp4", ".webm", ".ogv", ".mov", ".mkv", ".pdf"}
 SIN_CHAT = "Notas de voz sin chat"
 INDICE = "notas_de_voz.jsonl"  # hora original de las notas de voz que copia la app
+INDICE_FOTOS = "imagenes.jsonl"  # y de las fotos
+ELEGIDOS = "chats_con_archivos.json"  # chats de los que se guardan fotos (los elige la persona en la app)
+IMAGENES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic"}
 VENTANA = 120  # segundos entre el aviso "🎤 Mensaje de voz" y el archivo para considerarlos el mismo
 DUDA = 15  # si otro chat tuvo un aviso de voz a menos de esto de diferencia, no se sabe de cuál es
-_PTT = re.compile(r"^(?:PTT|AUD)-(\d{4})(\d{2})(\d{2})-WA", re.I)
+_PTT = re.compile(r"^(?:PTT|AUD|IMG|VID|STK)-(\d{4})(\d{2})(\d{2})-WA", re.I)
 _AVISO_VOZ = re.compile(r"^\s*🎤|mensaje de voz|nota de voz|voice message|mensagem de voz", re.I)
 _AUDIO_OMITIDO = re.compile(r"audio omitid|audio omitted|áudio omitido", re.I)
+_AVISO_FOTO = re.compile(r"^\s*(?:📷|📸)|^\s*(?:foto|photo|imagen|image)\s*$", re.I)
+_FOTO_OMITIDA = re.compile(r"imagen omitida|image omitted|imagem ocultada|multimedia omitid|media omitted", re.I)
+
+
+def adjunto_de(texto: str) -> str:
+    """Nombre del archivo adjunto de un mensaje exportado, o "" si no tiene."""
+    m = _ADJUNTO.match(texto)
+    return (m.group("android") or m.group("ios")).strip() if m else ""
 _CABECERA = re.compile(
     r"^\[?(\d{1,2})[/.](\d{1,2})[/.](\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?\s*(?:m\.?)?\s*(?:\]\s*|-\s+)(.*)$",
     re.I,
@@ -62,6 +85,7 @@ class Mensaje:
     momento: datetime
     exportado: bool = False
     audio: str = ""  # nota de voz (nombre del archivo): la del chat exportado o la que se le asignó
+    archivo: str = ""  # foto, video o documento adjunto (nombre del archivo)
     sin_hora: bool = False  # nota de voz sin chat de la que solo se sabe el día
 
     def clave(self) -> tuple:
@@ -129,9 +153,10 @@ def leer_exportado(ruta: Path, app: str = "WhatsApp") -> list[Mensaje]:
             continue  # avisos del sistema ("Los mensajes están cifrados...", "Juan se unió")
         de, texto = resto.split(": ", 1)
         if texto.strip():
-            m = _ADJUNTO.search(texto)
+            adjunto = adjunto_de(texto)
+            es_audio = Path(adjunto).suffix.lower() in AUDIOS
             res.append(Mensaje(app, chat, de.strip(), texto.strip(), momento, exportado=True,
-                               audio=m.group(1) if m else ""))
+                               audio=adjunto if es_audio else "", archivo="" if es_audio else adjunto))
     return res
 
 
@@ -139,6 +164,17 @@ def leer_exportado(ruta: Path, app: str = "WhatsApp") -> list[Mensaje]:
 def es_aviso_de_voz(m: Mensaje) -> bool:
     """Notificación de WhatsApp de una nota de voz ("🎤 Mensaje de voz (0:12)")."""
     return not m.exportado and m.app.startswith("WhatsApp") and bool(_AVISO_VOZ.search(m.texto))
+
+
+def leer_elegidos(rutas: list[Path]) -> set[str]:
+    """Chats de los que se guardan fotos (``chats_con_archivos.json``, lo escribe la app)."""
+    res = set()
+    for ruta in rutas:
+        try:
+            res |= {str(c).casefold() for c in json.loads(ruta.read_text(encoding="utf-8"))["chats"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return res
 
 
 def leer_indice(rutas: list[Path]) -> dict[str, datetime]:
@@ -218,15 +254,55 @@ def asignar_voces(sueltos: list[tuple[str, datetime | None, date]], avisados: li
     ]
 
 
+def es_aviso_de_foto(m: Mensaje) -> bool:
+    """Notificación de WhatsApp de una foto ("📷 Foto", o "📷 texto" si trae descripción)."""
+    return not m.exportado and m.app.startswith("WhatsApp") and bool(_AVISO_FOTO.search(m.texto))
+
+
+def asignar_fotos(sueltas: list[tuple[str, datetime | None, date]], avisados: list[Mensaje],
+                  elegidos: set[str]) -> list[Mensaje]:
+    """Pone cada foto que copió la app en el aviso "📷 Foto" más cercano de un chat elegido.
+
+    Un aviso puede recibir varias fotos (las que llegan juntas): la primera queda en el aviso y las
+    demás como mensajes nuevos. Si dos chats tuvieron un aviso de foto casi a la misma hora, o la
+    foto no es de un chat elegido, no se guarda. Devuelve los mensajes nuevos.
+    """
+    candidatos = [m for m in avisados if es_aviso_de_foto(m) and m.chat.casefold() in elegidos]
+    otros = [m for m in avisados if es_aviso_de_foto(m) and m.chat.casefold() not in elegidos]
+    extra = []
+    for nombre, hora, _ in sorted(sueltas, key=lambda x: (x[1] or datetime.min, x[0])):
+        if hora is None:
+            continue
+        cerca = sorted((abs((m.momento - hora).total_seconds()), i) for i, m in enumerate(candidatos)
+                       if abs((m.momento - hora).total_seconds()) <= VENTANA)
+        if not cerca:
+            continue
+        dif, i = cerca[0]
+        m = candidatos[i]
+        chat = (m.app, m.chat.casefold())
+        dudosos = [c for d, j in cerca if d - dif < DUDA for c in [candidatos[j]]] + [
+            o for o in otros if abs(abs((o.momento - hora).total_seconds()) - dif) < DUDA]
+        if any((c.app, c.chat.casefold()) != chat for c in dudosos):
+            continue  # ambigua
+        if not m.archivo:
+            m.archivo = nombre
+        else:
+            extra.append(Mensaje(m.app, m.chat, m.de, "📷", m.momento, archivo=nombre))
+    return extra
+
+
 # --------------------------------------------------------------------------- unir
 def unir(notificados: list[Mensaje], exportados: list[Mensaje]) -> list[Mensaje]:
     """Todos los mensajes, sin repetir los que aparecen en la notificación y en el chat exportado."""
     claves = {m.clave() for m in exportados}
     # Notas de voz del chat exportado, para reconocer su aviso "🎤 Mensaje de voz"
     voces: dict[tuple, list[Mensaje]] = defaultdict(list)
+    fotos: dict[tuple, list[Mensaje]] = defaultdict(list)
     for m in exportados:
         if m.audio or _AUDIO_OMITIDO.search(m.texto):
             voces[m.clave()[:3]].append(m)
+        elif Path(m.archivo).suffix.lower() in IMAGENES or _FOTO_OMITIDA.search(m.texto):
+            fotos[m.clave()[:3]].append(m)
     vistos, res = set(), list(exportados)
     for m in notificados:
         exacta = (m.app, m.chat, m.de, m.momento, m.texto)
@@ -237,18 +313,28 @@ def unir(notificados: list[Mensaje], exportados: list[Mensaje]) -> list[Mensaje]
             if not e.audio:  # exportado sin archivos: se queda con el audio que trajo la app
                 e.audio = m.audio
             continue
+        if (es_aviso_de_foto(m) or (m.archivo and m.texto == "📷")) and fotos.get(m.clave()[:3]):
+            e = fotos[m.clave()[:3]].pop(0)
+            if not e.archivo:  # exportado sin archivos: se queda con la foto que trajo la app
+                e.archivo = m.archivo
+            continue
         vistos.add(exacta)
         res.append(m)
     return sorted(res, key=lambda m: m.momento)
 
 
+def _carpeta_chat(raiz: Path, app: str, chat: str) -> Path:
+    return raiz / obsidian.nombre_valido(app) / (obsidian.nombre_valido(chat) or "Sin nombre")
+
+
 def _ruta_nota(raiz: Path, app: str, chat: str, dia: date) -> Path:
-    nombre = obsidian.nombre_valido(chat) or "Sin nombre"
-    return raiz / obsidian.nombre_valido(app) / nombre / f"{nombre} {dia:%Y-%m-%d}.md"
+    carpeta = _carpeta_chat(raiz, app, chat)
+    return carpeta / f"{carpeta.name} {dia:%Y-%m-%d}.md"
 
 
 def nota_del_dia(app: str, chat: str, dia: date, mensajes: list[Mensaje],
-                 voces: dict[str, str] | None = None, pendientes: set[str] = frozenset()) -> str:
+                 voces: dict[str, str] | None = None, pendientes: set[str] = frozenset(),
+                 archivos: set[str] = frozenset(), descripciones: dict[str, str] | None = None) -> str:
     """Nota de un chat en un día. ``voces``: transcripción de cada nota de voz por nombre de archivo."""
     voces = voces or {}
     lineas = [
@@ -271,6 +357,10 @@ def nota_del_dia(app: str, chat: str, dia: date, mensajes: list[Mensaje],
             lineas.append(f"  > 🎤 {' '.join(voces[m.audio].split())}")
         elif m.audio in pendientes:
             lineas.append("  > 🎤 *(transcribiendo...)*")
+        if m.archivo in archivos:
+            lineas.append(f"  {'!' if Path(m.archivo).suffix.lower() in EMBEBIBLES else ''}[[{m.archivo}]]")
+            if (descripciones or {}).get(m.archivo):
+                lineas.append(f"  > 🖼️ {descripciones[m.archivo]}")
     return "\n".join(lineas) + "\n"
 
 
@@ -284,6 +374,10 @@ class Mensajes:
         self.origen = Path(self.cfg.get("origen") or config["carpeta_entrada"]).expanduser()
         self.estado_ruta = Path(config["carpeta_salida"]) / ".mensajes.json"
         self.voces_ruta = Path(config["carpeta_salida"]) / ".notas_de_voz.json"
+        self.fotos_ruta = Path(config["carpeta_salida"]) / ".fotos.json"  # descripción de cada foto
+        self.cfg_resumen = config.get("resumen", {})
+        self.fotos_pendientes: list[str] = []  # fotos por describir (las calcula revisar())
+        self._fotos: dict[str, Path] = {}  # nombre → copia en la bóveda
         self.pendientes: list[str] = []  # notas de voz por transcribir (las calcula revisar())
         self._audios: dict[str, Path | tuple[Path, str]] = {}
         self._cerrojo = threading.Lock()
@@ -294,13 +388,13 @@ class Mensajes:
 
     def fuentes(self) -> tuple[list[Path], list[Path]]:
         """Archivos de notificaciones y chats exportados que llegaron del celular."""
-        notificaciones, exportados, _, _ = self._buscar()
+        notificaciones, exportados, *_ = self._buscar()
         return notificaciones, exportados
 
-    def _buscar(self) -> tuple[list[Path], list[Path], list[Path], list[Path]]:
-        notificaciones, exportados, audios, indices = [], [], [], []
+    def _buscar(self) -> tuple[list[Path], ...]:
+        notificaciones, exportados, audios, indices, archivos, imagenes = [], [], [], [], [], []
         if not self.origen.is_dir():
-            return notificaciones, exportados, audios, indices
+            return notificaciones, exportados, audios, indices, archivos, imagenes
         for ruta in self.origen.rglob("*"):
             partes = ruta.relative_to(self.origen).parts
             if any(p.startswith(".") or p.startswith("~syncthing~") for p in partes) or not ruta.is_file():
@@ -310,11 +404,29 @@ class Mensajes:
                 notificaciones.append(ruta)
             elif carpeta == "whatsapp" and ext in (".txt", ".zip"):
                 exportados.append(ruta)
-            elif ext in AUDIOS and any(p.lower() == "whatsapp" for p in partes[:-1]):
-                audios.append(ruta)
-            elif ruta.name == INDICE and any(p.lower() == "whatsapp" for p in partes[:-1]):
-                indices.append(ruta)
-        return sorted(notificaciones), sorted(exportados), sorted(audios), sorted(indices)
+            elif any(p.lower() == "whatsapp" for p in partes[:-1]):
+                if ext in AUDIOS:
+                    audios.append(ruta)
+                elif ruta.name in (INDICE, INDICE_FOTOS, ELEGIDOS):
+                    indices.append(ruta)
+                elif any(p.lower() == "archivos" for p in partes[:-1]):
+                    archivos.append(ruta)
+                elif carpeta == "imagenes" and ext in IMAGENES:
+                    imagenes.append(ruta)
+        return (sorted(notificaciones), sorted(exportados), sorted(audios), sorted(indices), sorted(archivos),
+                sorted(imagenes))
+
+    def _copiar_archivo(self, fuente: Path, app: str, chat: str) -> bool:
+        """Copia una foto, video o documento junto a las notas del chat (una sola vez)."""
+        destino = _carpeta_chat(self.raiz, app, chat) / "archivos" / fuente.name
+        try:
+            if not destino.exists() or destino.stat().st_size != fuente.stat().st_size:
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(fuente, destino)
+            return True
+        except OSError as e:
+            log.warning("No se pudo copiar %s a la bóveda: %s", fuente.name, e)
+            return False
 
     # --- notas de voz ---
     def voces(self) -> dict[str, str]:
@@ -322,6 +434,47 @@ class Mensajes:
             return json.loads(self.voces_ruta.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
+
+    # --- descripción de las fotos ---
+    def descripciones(self) -> dict[str, str]:
+        try:
+            return json.loads(self.fotos_ruta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    @property
+    def describe_fotos(self) -> bool:
+        return bool(self.cfg.get("describir_fotos", True)) and self.cfg_resumen.get("motor", "claude") == "claude"
+
+    def describir_pendientes(self, cliente=None, seguir=lambda: True) -> int:
+        """Describe con Claude las fotos de los chats que faltan (para si ``seguir()`` da False)."""
+        from . import fotos
+
+        hechas = 0
+        for nombre in list(self.fotos_pendientes):
+            if not seguir():
+                break
+            ruta = self._fotos.get(nombre)
+            if ruta is None:
+                continue
+            try:
+                texto = fotos.describir(ruta, self.cfg_resumen, cliente)
+            except fotos.SinDescripcion as e:
+                log.info("Foto %s sin descripción: %s", nombre, e)
+                texto = ""
+            except Exception as e:  # red, cuota...: se reintenta en la próxima vuelta
+                log.warning("No se pudo describir la foto %s: %s", nombre, e)
+                break
+            descripciones = self.descripciones()
+            descripciones[nombre] = texto
+            self.fotos_ruta.parent.mkdir(parents=True, exist_ok=True)
+            self.fotos_ruta.write_text(json.dumps(descripciones, ensure_ascii=False, indent=0), encoding="utf-8")
+            if nombre in self.fotos_pendientes:
+                self.fotos_pendientes.remove(nombre)
+            hechas += 1
+        if hechas:
+            log.info("Fotos de WhatsApp: %d descrita(s)", hechas)
+        return hechas
 
     def _indice_audios(self, audios: list[Path], exportados: list[Path]) -> dict:
         indice: dict[str, Path | tuple[Path, str]] = {}
@@ -389,8 +542,9 @@ class Mensajes:
             return self._revisar(forzar)
 
     def _revisar(self, forzar: bool) -> list[Path]:
-        notificaciones, exportados, audios, indices = self._buscar()
-        firma = self._firma(notificaciones + exportados + audios + indices + [self.voces_ruta])
+        notificaciones, exportados, audios, indices, archivos, imagenes = self._buscar()
+        firma = self._firma(notificaciones + exportados + audios + indices + archivos + imagenes
+                            + [self.voces_ruta, self.fotos_ruta])
         try:
             previa = json.loads(self.estado_ruta.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -409,20 +563,33 @@ class Mensajes:
         self._audios = self._indice_audios(audios, exportados)
         # Notas de voz que copió la app sin chat: las que no vienen en un chat exportado
         en_chats = {m.audio for m in completos if m.audio}
-        horas = leer_indice(indices)
+        horas = leer_indice([r for r in indices if r.name != ELEGIDOS])
         sueltos = {r.name: (r.name, *hora_de_audio(r, horas)) for r in audios if r.name not in en_chats}
         sin_chat = asignar_voces(list(sueltos.values()), avisados)
-        todos = unir(avisados, completos) + sin_chat
+        # Fotos que copió la app: solo de los chats elegidos, y las que no vienen en un chat exportado
+        en_chats = {m.archivo for m in completos if m.archivo}
+        sueltas = [(r.name, *hora_de_audio(r, horas)) for r in imagenes if r.name not in en_chats]
+        mas_fotos = asignar_fotos(sueltas, avisados, leer_elegidos([r for r in indices if r.name == ELEGIDOS]))
+        todos = unir(avisados + mas_fotos, completos) + sin_chat
         voces = self.voces()
         self.pendientes = list(dict.fromkeys(
             m.audio for m in todos if m.audio in self._audios and m.audio not in voces))
+        por_nombre = {r.name: r for r in imagenes + archivos}
+        copiados = {m.archivo for m in todos
+                    if m.archivo in por_nombre and self._copiar_archivo(por_nombre[m.archivo], m.app, m.chat)}
+        carpetas = {m.archivo: _carpeta_chat(self.raiz, m.app, m.chat) / "archivos" / m.archivo
+                     for m in todos if m.archivo in copiados}
+        self._fotos = {n: r for n, r in carpetas.items() if Path(n).suffix.lower() in IMAGENES}
+        descripciones = self.descripciones()
+        self.fotos_pendientes = ([n for n in self._fotos if n not in descripciones]
+                                 if self.describe_fotos else [])
         por_dia: dict[tuple, list[Mensaje]] = defaultdict(list)
         for m in sorted(todos, key=lambda m: m.momento):
             por_dia[(m.app, m.chat, m.momento.date())].append(m)
         cambiadas = []
         for (app, chat, dia), lista in por_dia.items():
             ruta = _ruta_nota(self.raiz, app, chat, dia)
-            contenido = nota_del_dia(app, chat, dia, lista, voces, set(self.pendientes))
+            contenido = nota_del_dia(app, chat, dia, lista, voces, set(self.pendientes), copiados, descripciones)
             if not ruta.exists() or ruta.read_text(encoding="utf-8") != contenido:
                 obsidian._escribir_si_cambia(ruta, contenido)
                 cambiadas.append(ruta)

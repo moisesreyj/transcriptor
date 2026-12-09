@@ -230,6 +230,99 @@ class PruebasBoveda(unittest.TestCase):
         me.revisar()
         self.assertIn("> 🎤 hola", (self.notas / "WhatsApp/Juan/Juan 2026-12-13.md").read_text(encoding="utf-8"))
 
+    def test_fotos_y_documentos_de_los_chats_elegidos(self):
+        chat = ("8/12/26, 20:30 - Christian: IMG-20261208-WA0005.jpg (archivo adjunto)\nmira esto\n"
+                "8/12/26, 20:31 - Christian: Informe final.pdf (archivo adjunto)\n"
+                "8/12/26, 20:32 - Christian: Cotización.xlsx (archivo adjunto)\n"
+                "8/12/26, 20:33 - Christian: VID-20261208-WA0001.mp4 (archivo adjunto)\n")
+        (self.celular / "whatsapp" / "Chat de WhatsApp con Christian.txt").write_text(chat, encoding="utf-8")
+        adjuntos = self.celular / "whatsapp" / "archivos" / "Christian"
+        adjuntos.mkdir(parents=True)
+        for nombre in ("IMG-20261208-WA0005.jpg", "Informe final.pdf", "Cotización.xlsx"):  # el video no llegó
+            (adjuntos / nombre).write_bytes(b"x")
+        mod.Mensajes(self.cfg).revisar()
+        carpeta = self.notas / "WhatsApp" / "Christian"
+        texto = (carpeta / "Christian 2026-12-08.md").read_text(encoding="utf-8")
+        self.assertIn("IMG-20261208-WA0005.jpg (archivo adjunto)\n  mira esto\n  ![[IMG-20261208-WA0005.jpg]]", texto)
+        self.assertIn("  ![[Informe final.pdf]]", texto)
+        self.assertIn("  [[Cotización.xlsx]]", texto)
+        self.assertNotIn("[[VID-20261208-WA0001.mp4]]", texto)
+        self.assertEqual(sorted(p.name for p in (carpeta / "archivos").iterdir()),
+                         ["Cotización.xlsx", "IMG-20261208-WA0005.jpg", "Informe final.pdf"])
+        # Los archivos no cuentan como grabaciones
+        from transcriptor.vigilante import es_audio
+        self.assertFalse(es_audio(adjuntos / "VID-20261208-WA0001.mp4", self.cfg["carpeta_entrada"]))
+
+    def foto_copiada(self, nombre, momento):
+        """Lo que hace la app: copia la foto y anota su hora original en imagenes.jsonl."""
+        carpeta = self.celular / "whatsapp" / "imagenes"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        (carpeta / nombre).write_bytes(b"\xff\xd8foto")
+        with open(carpeta / "imagenes.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"archivo": nombre, "ts": momento}) + "\n")
+
+    def elegir(self, *chats):
+        (self.celular / "whatsapp" / "chats_con_archivos.json").write_text(
+            json.dumps({"chats": list(chats)}), encoding="utf-8")
+
+    def test_fotos_automaticas_solo_de_los_chats_elegidos(self):
+        self.elegir("Inteq Solutions")
+        self.anotar(app="WhatsApp", chat="Inteq Solutions", grupo=True, de="Christian", texto="📷 Foto",
+                    ts=ms(2026, 12, 9, 10, 0))
+        self.anotar(app="WhatsApp", chat="Primos", grupo=True, de="Ana", texto="📷 Foto", ts=ms(2026, 12, 9, 11, 0))
+        self.foto_copiada("IMG-20261209-WA0001.jpg", ms(2026, 12, 9, 10, 0) + 20_000)
+        self.foto_copiada("IMG-20261209-WA0002.jpg", ms(2026, 12, 9, 10, 0) + 25_000)  # llegaron juntas
+        self.foto_copiada("IMG-20261209-WA0003.jpg", ms(2026, 12, 9, 11, 0) + 5_000)  # de un chat no elegido
+        self.foto_copiada("IMG-20261209-WA0004.jpg", ms(2026, 12, 9, 15, 0))  # sin aviso
+        me = mod.Mensajes(self.cfg)
+        me.revisar()
+        carpeta = self.notas / "WhatsApp" / "Inteq Solutions"
+        texto = (carpeta / "Inteq Solutions 2026-12-09.md").read_text(encoding="utf-8")
+        self.assertIn("Christian: 📷 Foto\n  ![[IMG-20261209-WA0001.jpg]]", texto)
+        self.assertIn("![[IMG-20261209-WA0002.jpg]]", texto)
+        self.assertEqual(sorted(p.name for p in (carpeta / "archivos").iterdir()),
+                         ["IMG-20261209-WA0001.jpg", "IMG-20261209-WA0002.jpg"])
+        self.assertNotIn("IMG-20261209-WA0003", (self.notas / "WhatsApp/Primos/Primos 2026-12-09.md").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(me.fotos_pendientes), ["IMG-20261209-WA0001.jpg", "IMG-20261209-WA0002.jpg"])
+
+        # Claude las describe una sola vez
+        llamadas = []
+
+        class Cliente:
+            class beta:
+                class messages:
+                    @staticmethod
+                    def create(**kw):
+                        llamadas.append(kw)
+                        bloque = type("B", (), {"type": "text", "text": "Factura de Inteq\npor $1.200.000."})()
+                        return type("R", (), {"stop_reason": "end_turn", "content": [bloque]})()
+
+        self.assertEqual(me.describir_pendientes(Cliente()), 2)
+        self.assertEqual(llamadas[0]["messages"][0]["content"][0]["source"]["media_type"], "image/jpeg")
+        me.revisar()
+        texto = (carpeta / "Inteq Solutions 2026-12-09.md").read_text(encoding="utf-8")
+        self.assertIn("![[IMG-20261209-WA0001.jpg]]\n  > 🖼️ Factura de Inteq por $1.200.000.", texto)
+        self.assertEqual(me.fotos_pendientes, [])
+
+    def test_sin_chats_elegidos_no_se_guardan_fotos(self):
+        self.anotar(app="WhatsApp", chat="Christian", grupo=False, de="Christian", texto="📷 Foto",
+                    ts=ms(2026, 12, 9, 10, 0))
+        self.foto_copiada("IMG-20261209-WA0001.jpg", ms(2026, 12, 9, 10, 0))
+        mod.Mensajes(self.cfg).revisar()
+        self.assertFalse((self.notas / "WhatsApp" / "Christian" / "archivos").exists())
+
+    def test_foto_del_chat_exportado_no_se_repite(self):
+        self.elegir("Christian")
+        self.anotar(app="WhatsApp", chat="Christian", grupo=False, de="Christian", texto="📷 Foto",
+                    ts=ms(2026, 12, 9, 10, 0))
+        self.foto_copiada("IMG-20261209-WA0001.jpg", ms(2026, 12, 9, 10, 0) + 10_000)
+        (self.celular / "whatsapp" / "Chat de WhatsApp con Christian.txt").write_text(
+            "9/12/26, 10:00 - Christian: IMG-20261209-WA0001.jpg (archivo adjunto)\n", encoding="utf-8")
+        mod.Mensajes(self.cfg).revisar()
+        texto = (self.notas / "WhatsApp/Christian/Christian 2026-12-09.md").read_text(encoding="utf-8")
+        self.assertEqual(texto.count("[[IMG-20261209-WA0001.jpg]]"), 1)
+        self.assertNotIn("📷 Foto", texto)
+
     def test_las_notas_de_voz_no_son_grabaciones(self):
         from transcriptor.vigilante import es_audio
 

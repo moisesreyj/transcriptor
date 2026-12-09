@@ -83,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     me = sub.add_parser("mensajes", help="pasa a la bóveda los mensajes de WhatsApp y Teams que llegaron del celular")
     me.add_argument("--todo", action="store_true", help="rehacer todas las notas aunque no haya nada nuevo")
     me.add_argument("--sin-audios", action="store_true", help="no transcribir las notas de voz pendientes")
+    me.add_argument("--sin-fotos", action="store_true", help="no describir las fotos pendientes")
 
     ob = sub.add_parser("obsidian", help="pasa a la bóveda de Obsidian las grabaciones ya procesadas")
     ob.add_argument("carpetas", nargs="*", type=Path, help="carpetas de salida (por defecto: todas)")
@@ -307,6 +308,10 @@ def main(argv: list[str] | None = None) -> int:
         if me.pendientes and not args.sin_audios:
             print(f"Transcribiendo {len(me.pendientes)} nota(s) de voz...")
             me.transcribir_pendientes(procesador.motor)
+            cambiadas = list(dict.fromkeys(cambiadas + me.revisar()))
+        if me.fotos_pendientes and not args.sin_fotos:
+            print(f"Describiendo {len(me.fotos_pendientes)} foto(s) con Claude...")
+            me.describir_pendientes()
             cambiadas = list(dict.fromkeys(cambiadas + me.revisar()))
         print(f"{len(notificaciones)} día(s) de notificaciones y {len(exportados)} chat(s) exportado(s) en {me.origen}")
         print(f"{len(cambiadas)} nota(s) actualizada(s) en {me.raiz}")
