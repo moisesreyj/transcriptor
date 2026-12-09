@@ -133,6 +133,15 @@ Para activarlos, en la app toca **Avisos: elegir la carpeta de la bóveda** y el
 
 Cada problema avisa como mucho una vez al día. Cuando se arregla, llega un aviso ✅. Si el PC está apagado o Syncthing desconectado, no llega nada: los avisos dependen de los dos.
 
+### Mensajes de WhatsApp y Teams
+
+La app guarda los mensajes de WhatsApp y Teams en la carpeta de destino, y Syncthing los envía al PC. Allá quedan en la bóveda como una nota por chat y por día: `Mensajes/WhatsApp/<chat>/<chat> AAAA-MM-DD.md`. Nada pasa por internet ni por WhatsApp Web.
+
+- **Lo que llega, solo:** en la app toca *Mensajes de WhatsApp y Teams: dar acceso a notificaciones* y activa **Grabadora**. Si Android dice que es un *ajuste restringido* (pasa con los APK instalados a mano), ve a Ajustes → Apps → Grabadora → ⋮ → *Permitir ajustes restringidos* y vuelve a intentarlo. Desde ahí se guarda cada mensaje que te llega como notificación. Quedan fuera los que tú envías, los de chats silenciados y las fotos.
+- **El historial completo:** en WhatsApp abre el chat → ⋮ → Más → *Exportar chat* → *Sin archivos* → **Segundo cerebro**. Trae todo, incluidos tus mensajes. Si lo vuelves a exportar más adelante, se reemplaza.
+
+Si un mensaje está en los dos, queda una sola vez. Con `vigilar` corriendo, las notas se actualizan solas cada minuto; para hacerlo ya: `python -m transcriptor mensajes`.
+
 ## Segundo cerebro en Obsidian
 
 Cada grabación se vuelve una **nota de Obsidian** enlazada a las **personas** y los **temas** de los que habla. Con el tiempo, las notas se conectan solas: abres la ficha de una persona o un tema y ves todas las grabaciones relacionadas.

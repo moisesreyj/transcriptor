@@ -13,6 +13,7 @@
     python -m transcriptor semana                       # resumen de esta semana (sin esperar al domingo)
     python -m transcriptor fichas "MAMÁ"                # rehacer ya la ficha de una persona (o un tema)
     python -m transcriptor gmail                        # autorizar Gmail (la primera vez) y traer los correos nuevos
+    python -m transcriptor mensajes                     # pasar ya a Obsidian los mensajes de WhatsApp y Teams
     python -m transcriptor voces                        # ver personas guardadas
     python -m transcriptor voces --borrar "Juan"        # borrar la huella de voz de alguien
     python -m transcriptor voces --unir "JUAN" "Juan Pérez"   # misma persona con dos nombres
@@ -78,6 +79,9 @@ def main(argv: list[str] | None = None) -> int:
 
     gm = sub.add_parser("gmail", help="autoriza Gmail (solo lectura) y trae los correos nuevos a la bóveda")
     gm.add_argument("--reautorizar", action="store_true", help="volver a dar el permiso (otra cuenta o permiso vencido)")
+
+    me = sub.add_parser("mensajes", help="pasa a la bóveda los mensajes de WhatsApp y Teams que llegaron del celular")
+    me.add_argument("--todo", action="store_true", help="rehacer todas las notas aunque no haya nada nuevo")
 
     ob = sub.add_parser("obsidian", help="pasa a la bóveda de Obsidian las grabaciones ya procesadas")
     ob.add_argument("carpetas", nargs="*", type=Path, help="carpetas de salida (por defecto: todas)")
@@ -288,6 +292,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(nuevas)} correo(s) nuevo(s) en {g.carpeta}")
         if not cfg["gmail"].get("activo"):
             print("Para que lleguen solos con \"vigilar\", pon en config.yaml: gmail.activo: true")
+        return 0
+
+    if args.comando == "mensajes":
+        from .mensajes import Mensajes
+
+        me = Mensajes(cfg)
+        if me.raiz is None:
+            print("Activa la bóveda en config.yaml: obsidian.activo: true y obsidian.boveda: ...")
+            return 1
+        notificaciones, exportados = me.fuentes()
+        cambiadas = me.revisar(forzar=args.todo)
+        print(f"{len(notificaciones)} día(s) de notificaciones y {len(exportados)} chat(s) exportado(s) en {me.origen}")
+        print(f"{len(cambiadas)} nota(s) actualizada(s) en {me.raiz}")
         return 0
 
     if args.comando == "voces":

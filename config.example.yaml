@@ -113,6 +113,12 @@ gmail:
   dias_iniciales: 30           # la primera vez, trae los de los últimos 30 días
   cada_minutos: 15
 
+# Mensajes de WhatsApp y Teams que guarda la app de Android (notificaciones y chats exportados).
+# Llegan por Syncthing a la carpeta de entrada y quedan como una nota por chat y por día.
+mensajes:
+  activo: true
+  carpeta: Mensajes
+
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
 espera_archivo_estable: 5
 
