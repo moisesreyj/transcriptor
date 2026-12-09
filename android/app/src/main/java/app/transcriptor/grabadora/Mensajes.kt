@@ -71,10 +71,14 @@ class Buzon(context: Context) {
     fun anotar(lineas: List<Pair<Long, String>>) {
         val formato = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         for ((dia, grupo) in lineas.groupBy { formato.format(Date(it.first)) }) {
-            val uri = archivo("mensajes", "$dia.jsonl")
-            resolver.openOutputStream(uri, "wa")!!.use { sal ->
-                sal.write(grupo.joinToString("") { it.second + "\n" }.toByteArray(Charsets.UTF_8))
-            }
+            agregar("mensajes", "$dia.jsonl", grupo.joinToString("") { it.second + "\n" })
+        }
+    }
+
+    /** Agrega texto al final de un archivo de la subcarpeta, creado si no existe. */
+    fun agregar(subcarpeta: String, nombre: String, texto: String) {
+        resolver.openOutputStream(archivo(subcarpeta, nombre), "wa")!!.use { sal ->
+            sal.write(texto.toByteArray(Charsets.UTF_8))
         }
     }
 }

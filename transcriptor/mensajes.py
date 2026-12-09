@@ -8,6 +8,10 @@ Llegan del celular por Syncthing, dentro de la carpeta de entrada:
   historial, también lo que uno escribió.
 - ``whatsapp/audios/``: las notas de voz de esos chats ("Incluir archivos"). Se transcriben con
   Whisper (sin resumen) y el texto queda debajo del mensaje.
+- ``whatsapp/audios/`` también recibe, sin exportar nada, las notas de voz que la app copia de la
+  carpeta de WhatsApp. No traen chat: se buscan en el aviso "🎤 Mensaje de voz" de la misma hora
+  (``notas_de_voz.jsonl`` guarda la hora original de cada una). Si no se sabe de qué chat son,
+  quedan en la nota "Notas de voz sin chat" del día.
 
 Si un mensaje está en los dos, queda el del chat exportado. Las notas se rehacen cuando cambia
 alguno de esos archivos.
@@ -22,7 +26,7 @@ import threading
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
 
 from . import obsidian
@@ -36,6 +40,13 @@ _ESPACIOS = {0x202F: " ", 0x00A0: " "}
 AUDIOS = {".opus", ".ogg", ".m4a", ".mp3", ".aac", ".amr", ".wav"}
 # "PTT-20261208-WA0003.opus (archivo adjunto)"  |  "<adjunto: 00000012-AUDIO-2026-12-08-20-30-15.opus>"
 _ADJUNTO = re.compile(r"([^\s<>:/\\]+\.(?:opus|ogg|m4a|mp3|aac|amr|wav))\b", re.I)
+SIN_CHAT = "Notas de voz sin chat"
+INDICE = "notas_de_voz.jsonl"  # hora original de las notas de voz que copia la app
+VENTANA = 120  # segundos entre el aviso "🎤 Mensaje de voz" y el archivo para considerarlos el mismo
+DUDA = 15  # si otro chat tuvo un aviso de voz a menos de esto de diferencia, no se sabe de cuál es
+_PTT = re.compile(r"^(?:PTT|AUD)-(\d{4})(\d{2})(\d{2})-WA", re.I)
+_AVISO_VOZ = re.compile(r"^\s*🎤|mensaje de voz|nota de voz|voice message|mensagem de voz", re.I)
+_AUDIO_OMITIDO = re.compile(r"audio omitid|audio omitted|áudio omitido", re.I)
 _CABECERA = re.compile(
     r"^\[?(\d{1,2})[/.](\d{1,2})[/.](\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?\s*(?:m\.?)?\s*(?:\]\s*|-\s+)(.*)$",
     re.I,
@@ -50,7 +61,8 @@ class Mensaje:
     texto: str
     momento: datetime
     exportado: bool = False
-    audio: str = ""  # nota de voz adjunta (nombre del archivo), solo en chats exportados
+    audio: str = ""  # nota de voz (nombre del archivo): la del chat exportado o la que se le asignó
+    sin_hora: bool = False  # nota de voz sin chat de la que solo se sabe el día
 
     def clave(self) -> tuple:
         """Para reconocer el mismo mensaje visto en la notificación y en el chat exportado."""
@@ -123,14 +135,107 @@ def leer_exportado(ruta: Path, app: str = "WhatsApp") -> list[Mensaje]:
     return res
 
 
+# --------------------------------------------------------------------------- notas de voz sueltas
+def es_aviso_de_voz(m: Mensaje) -> bool:
+    """Notificación de WhatsApp de una nota de voz ("🎤 Mensaje de voz (0:12)")."""
+    return not m.exportado and m.app.startswith("WhatsApp") and bool(_AVISO_VOZ.search(m.texto))
+
+
+def leer_indice(rutas: list[Path]) -> dict[str, datetime]:
+    """Hora original de cada nota de voz copiada por la app (``notas_de_voz.jsonl``)."""
+    horas = {}
+    for ruta in rutas:
+        try:
+            lineas = ruta.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for linea in lineas:
+            try:
+                d = json.loads(linea)
+                horas[str(d["archivo"])] = datetime.fromtimestamp(int(d["ts"]) / 1000)
+            except (ValueError, KeyError, TypeError, OSError):
+                continue
+    return horas
+
+
+def hora_de_audio(ruta: Path, indice: dict[str, datetime]) -> tuple[datetime | None, date]:
+    """Cuándo llegó (o se grabó) la nota de voz: la hora que anotó la app o la fecha de modificación.
+
+    Si no coincide con la fecha del nombre (``PTT-AAAAMMDD-WA0001.opus``), la hora no es confiable:
+    se devuelve ``(None, fecha del nombre)``.
+    """
+    try:
+        momento = indice.get(ruta.name) or datetime.fromtimestamp(ruta.stat().st_mtime)
+    except OSError:
+        momento = None
+    m = _PTT.match(ruta.name)
+    try:
+        dia = date(int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+    except ValueError:
+        dia = None
+    if momento is None:
+        return None, dia or date.today()
+    if dia and momento.date() != dia:
+        return None, dia
+    return momento, momento.date()
+
+
+def asignar_voces(sueltos: list[tuple[str, datetime | None, date]], avisados: list[Mensaje]) -> list[Mensaje]:
+    """Pone cada nota de voz suelta en el aviso "🎤 Mensaje de voz" más cercano (``m.audio``).
+
+    Cada aviso recibe a lo más una nota, y solo si llegaron con menos de ``VENTANA`` segundos de
+    diferencia. Si dos chats tuvieron un aviso de voz casi a la misma hora, no se adivina. Devuelve
+    las que quedaron sin chat, como mensajes de la nota ``SIN_CHAT``.
+    """
+    candidatos, vistos = [], set()
+    for m in avisados:
+        exacta = (m.app, m.chat, m.de, m.momento, m.texto)
+        if es_aviso_de_voz(m) and not m.audio and exacta not in vistos:
+            vistos.add(exacta)
+            candidatos.append(m)
+    pares = sorted(
+        (abs((m.momento - hora).total_seconds()), i, j)
+        for i, (_, hora, _) in enumerate(sueltos) if hora
+        for j, m in enumerate(candidatos) if abs((m.momento - hora).total_seconds()) <= VENTANA
+    )
+    hechos, usados = set(), set()
+    for dif, i, j in pares:
+        if i in hechos or j in usados:
+            continue
+        chat = (candidatos[j].app, candidatos[j].chat.casefold())
+        if any(i2 == i and j2 not in usados and (candidatos[j2].app, candidatos[j2].chat.casefold()) != chat
+               and d2 - dif < DUDA for d2, i2, j2 in pares):
+            hechos.add(i)  # ambigua: queda sin chat
+            continue
+        candidatos[j].audio = sueltos[i][0]
+        hechos.add(i)
+        usados.add(j)
+    asignadas = {m.audio for m in candidatos}
+    return [
+        Mensaje("WhatsApp", SIN_CHAT, "", f"Nota de voz ({nombre})",
+                hora or datetime.combine(dia, time()), audio=nombre, sin_hora=hora is None)
+        for nombre, hora, dia in sueltos if nombre not in asignadas
+    ]
+
+
 # --------------------------------------------------------------------------- unir
 def unir(notificados: list[Mensaje], exportados: list[Mensaje]) -> list[Mensaje]:
     """Todos los mensajes, sin repetir los que aparecen en la notificación y en el chat exportado."""
     claves = {m.clave() for m in exportados}
+    # Notas de voz del chat exportado, para reconocer su aviso "🎤 Mensaje de voz"
+    voces: dict[tuple, list[Mensaje]] = defaultdict(list)
+    for m in exportados:
+        if m.audio or _AUDIO_OMITIDO.search(m.texto):
+            voces[m.clave()[:3]].append(m)
     vistos, res = set(), list(exportados)
     for m in notificados:
         exacta = (m.app, m.chat, m.de, m.momento, m.texto)
         if m.clave() in claves or exacta in vistos:
+            continue
+        if es_aviso_de_voz(m) and voces.get(m.clave()[:3]):
+            e = voces[m.clave()[:3]].pop(0)
+            if not e.audio:  # exportado sin archivos: se queda con el audio que trajo la app
+                e.audio = m.audio
             continue
         vistos.add(exacta)
         res.append(m)
@@ -153,14 +258,15 @@ def nota_del_dia(app: str, chat: str, dia: date, mensajes: list[Mensaje],
         f"app: {app}",
         f"chat: {json.dumps(chat, ensure_ascii=False)}",
         f"fecha: {dia:%Y-%m-%d}",
-        *obsidian._yaml_lista("personas", [p.replace('"', "'") for p in sorted({m.de for m in mensajes})]),
+        *obsidian._yaml_lista("personas", [p.replace('"', "'") for p in sorted({m.de for m in mensajes if m.de})]),
         "---",
         f"# {chat} — {obsidian.dia_largo(dia)}",
         "",
     ]
     for m in mensajes:
         texto = m.texto.replace("\n", "\n  ")
-        lineas.append(f"- **{m.momento:%H:%M}** {m.de}: {texto}")
+        hora = "--:--" if m.sin_hora else f"{m.momento:%H:%M}"
+        lineas.append(f"- **{hora}** {m.de}: {texto}" if m.de else f"- **{hora}** {texto}")
         if m.audio in voces:
             lineas.append(f"  > 🎤 {' '.join(voces[m.audio].split())}")
         elif m.audio in pendientes:
@@ -188,13 +294,13 @@ class Mensajes:
 
     def fuentes(self) -> tuple[list[Path], list[Path]]:
         """Archivos de notificaciones y chats exportados que llegaron del celular."""
-        notificaciones, exportados, _ = self._buscar()
+        notificaciones, exportados, _, _ = self._buscar()
         return notificaciones, exportados
 
-    def _buscar(self) -> tuple[list[Path], list[Path], list[Path]]:
-        notificaciones, exportados, audios = [], [], []
+    def _buscar(self) -> tuple[list[Path], list[Path], list[Path], list[Path]]:
+        notificaciones, exportados, audios, indices = [], [], [], []
         if not self.origen.is_dir():
-            return notificaciones, exportados, audios
+            return notificaciones, exportados, audios, indices
         for ruta in self.origen.rglob("*"):
             partes = ruta.relative_to(self.origen).parts
             if any(p.startswith(".") or p.startswith("~syncthing~") for p in partes) or not ruta.is_file():
@@ -206,7 +312,9 @@ class Mensajes:
                 exportados.append(ruta)
             elif ext in AUDIOS and any(p.lower() == "whatsapp" for p in partes[:-1]):
                 audios.append(ruta)
-        return sorted(notificaciones), sorted(exportados), sorted(audios)
+            elif ruta.name == INDICE and any(p.lower() == "whatsapp" for p in partes[:-1]):
+                indices.append(ruta)
+        return sorted(notificaciones), sorted(exportados), sorted(audios), sorted(indices)
 
     # --- notas de voz ---
     def voces(self) -> dict[str, str]:
@@ -281,8 +389,8 @@ class Mensajes:
             return self._revisar(forzar)
 
     def _revisar(self, forzar: bool) -> list[Path]:
-        notificaciones, exportados, audios = self._buscar()
-        firma = self._firma(notificaciones + exportados + audios + [self.voces_ruta])
+        notificaciones, exportados, audios, indices = self._buscar()
+        firma = self._firma(notificaciones + exportados + audios + indices + [self.voces_ruta])
         try:
             previa = json.loads(self.estado_ruta.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -299,11 +407,17 @@ class Mensajes:
             except (OSError, zipfile.BadZipFile) as e:
                 log.warning("No se pudo leer el chat %s: %s", ruta.name, e)
         self._audios = self._indice_audios(audios, exportados)
+        # Notas de voz que copió la app sin chat: las que no vienen en un chat exportado
+        en_chats = {m.audio for m in completos if m.audio}
+        horas = leer_indice(indices)
+        sueltos = {r.name: (r.name, *hora_de_audio(r, horas)) for r in audios if r.name not in en_chats}
+        sin_chat = asignar_voces(list(sueltos.values()), avisados)
+        todos = unir(avisados, completos) + sin_chat
         voces = self.voces()
         self.pendientes = list(dict.fromkeys(
-            m.audio for m in completos if m.audio in self._audios and m.audio not in voces))
+            m.audio for m in todos if m.audio in self._audios and m.audio not in voces))
         por_dia: dict[tuple, list[Mensaje]] = defaultdict(list)
-        for m in unir(avisados, completos):
+        for m in sorted(todos, key=lambda m: m.momento):
             por_dia[(m.app, m.chat, m.momento.date())].append(m)
         cambiadas = []
         for (app, chat, dia), lista in por_dia.items():
