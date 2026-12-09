@@ -169,9 +169,13 @@ def sesion(autorizar: bool = False):
     if token.exists():
         cred = Credentials.from_authorized_user_file(str(token), [PERMISO])
         if not cred.valid and cred.expired and cred.refresh_token:
+            from google.auth.exceptions import RefreshError
+
+            # Sin internet (el PC recién despierta) es TransportError: sube y se reintenta en la
+            # próxima vuelta, sin avisar que falta autorizar
             try:
                 cred.refresh(Request())
-            except Exception as e:
+            except RefreshError as e:
                 log.warning("Gmail: el permiso caducó o se revocó (%s).", e)
                 cred = None
     if not (cred and cred.valid):

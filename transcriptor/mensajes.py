@@ -101,11 +101,22 @@ def leer_notificaciones(ruta: Path) -> list[Mensaje]:
     for linea in ruta.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             d = json.loads(linea)
-            res.append(Mensaje(d["app"], d["chat"], d.get("de") or d["chat"], d["texto"],
-                               datetime.fromtimestamp(int(d["ts"]) / 1000)))
-        except (ValueError, KeyError, TypeError):
+            app, chat, de = d["app"], _limpio(d["chat"]), _limpio(d.get("de") or d["chat"])
+            if chat.casefold() in _AVISOS_DE_LA_APP:
+                continue  # "Comprobando si hay mensajes nuevos", "Revisando nuevas llamadas…"
+            res.append(Mensaje(app, chat, de, d["texto"], datetime.fromtimestamp(int(d["ts"]) / 1000)))
+        except (ValueError, KeyError, TypeError, AttributeError):
             continue
     return res
+
+
+# Notificaciones de la propia app, no de un chat
+_AVISOS_DE_LA_APP = {"whatsapp", "whatsapp business", "teams", "microsoft teams"}
+
+
+def _limpio(nombre: str) -> str:
+    """Sin las marcas invisibles de dirección (U+200E) ni espacios raros que WhatsApp pone a veces."""
+    return " ".join(nombre.translate(_INVISIBLES).translate(_ESPACIOS).split())
 
 
 def nombre_chat(archivo: str) -> str:
