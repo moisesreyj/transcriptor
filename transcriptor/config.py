@@ -97,6 +97,11 @@ POR_DEFECTO: dict[str, Any] = {
         "cada_minutos": 15,
         "max_por_vuelta": 300,
     },
+    "mensajes": {
+        "activo": True,
+        "carpeta": "Mensajes",    # carpeta de la bóveda: una nota por chat y por día
+        "origen": "",             # dónde llegan del celular; por defecto, la carpeta de entrada
+    },
     "espera_archivo_estable": 5,
     "revision_periodica": 60,
 }

@@ -14,6 +14,7 @@ from watchdog.observers import Observer
 from .config import EXTENSIONES_AUDIO
 from .avisos import Alertas, explicar
 from .gmail import Gmail
+from .mensajes import Mensajes
 from .grabadora import Importador, vigilar_conexiones
 from .proceso import Procesador
 from .respaldo import Respaldo
@@ -197,6 +198,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
     if respaldo.activo:
         log.info("Respaldo cifrado cada %s h en %s", config["respaldo"].get("cada_horas", 24),
                  config["respaldo"]["repositorio"])
+    mensajes = Mensajes(config)
     correo = Gmail(config)
     if correo.activo:
         log.info("Gmail: correos nuevos cada %s min en %s", config["gmail"].get("cada_minutos", 15), correo.carpeta)
@@ -215,6 +217,10 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
                 procesador.archivar_antiguos()
                 respaldo.en_segundo_plano()
                 correo.en_segundo_plano(alertas)
+                try:
+                    mensajes.revisar()
+                except Exception:
+                    log.exception("No se pudieron pasar los mensajes de WhatsApp y Teams a Obsidian")
                 revisar_disco(config, alertas)
     except KeyboardInterrupt:
         log.info("Deteniendo...")

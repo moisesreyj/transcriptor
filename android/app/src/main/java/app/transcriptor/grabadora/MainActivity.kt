@@ -42,6 +42,7 @@ class MainActivity : Activity() {
         boton("Olvidar grabadoras guardadas") { importador.origenes = emptySet(); actualizar("Grabadoras olvidadas.") }
         boton("Avisos: elegir la carpeta de la bóveda (Segundo cerebro)") { elegirCarpeta(PEDIR_BOVEDA) }
         boton("Revisar avisos ahora") { revisarAvisos() }
+        boton("Mensajes de WhatsApp y Teams: dar acceso a notificaciones") { activarMensajes() }
         setContentView(ScrollView(this).apply { addView(col) })
 
         actualizar(null)
@@ -74,6 +75,28 @@ class MainActivity : Activity() {
             }
             runOnUiThread { actualizar(texto) }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::resumen.isInitialized) actualizar(estado.text?.toString())
+    }
+
+    private fun activarMensajes() {
+        if (importador.destino == null) {
+            actualizar("Primero elige la carpeta de destino: ahí se guardan los mensajes para el PC.")
+            return
+        }
+        if (CapturaMensajes.activa(this)) {
+            actualizar("✅ Los mensajes de WhatsApp y Teams ya se están guardando.")
+            return
+        }
+        actualizar(
+            "Activa \"Grabadora\" en la lista de acceso a notificaciones.\n\n" +
+                "Si Android dice que es un ajuste restringido: Ajustes → Apps → Grabadora → ⋮ → " +
+                "\"Permitir ajustes restringidos\", y vuelve a intentarlo."
+        )
+        startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -178,9 +201,12 @@ class MainActivity : Activity() {
         estado.text = mensaje ?: "Conecta la grabadora para copiar sus grabaciones."
         val destino = importador.destino?.let { nombreCorto(Uri.parse(it)) } ?: "(sin elegir)"
         val boveda = avisos.boveda?.let { nombreCorto(Uri.parse(it)) } ?: "(sin elegir: sin avisos)"
-        resumen.text = "Grabadoras guardadas: ${importador.origenes.size}\nDestino: $destino\nBóveda (avisos): $boveda\n\n" +
+        val mensajes = if (CapturaMensajes.activa(this)) "sí" else "no (toca el botón de WhatsApp y Teams)"
+        resumen.text = "Grabadoras guardadas: ${importador.origenes.size}\nDestino: $destino\nBóveda (avisos): $boveda\n" +
+            "Mensajes de WhatsApp y Teams: $mensajes\n\n" +
             "Las grabaciones se copian al destino; Syncthing las envía al PC y allá se transcriben. " +
-            "Lo copiado hace más de ${Importador.DIAS_BORRAR} días se borra de la grabadora."
+            "Lo copiado hace más de ${Importador.DIAS_BORRAR} días se borra de la grabadora.\n\n" +
+            "Chats completos: en WhatsApp, abre el chat → ⋮ → Más → Exportar chat → Sin archivos → Segundo cerebro."
     }
 
     private fun nombreCorto(arbol: Uri): String {

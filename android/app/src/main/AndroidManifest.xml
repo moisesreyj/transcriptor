@@ -27,6 +27,36 @@
                 android:resource="@xml/dispositivo_grabadora" />
         </activity>
 
+        <!-- "Compartir" desde WhatsApp → Exportar chat: guarda el chat para el segundo cerebro -->
+        <activity
+            android:name=".RecibirChat"
+            android:exported="true"
+            android:label="Segundo cerebro"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/zip" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- Mensajes de WhatsApp y Teams que llegan como notificación (hay que activarlo en Ajustes) -->
+        <service
+            android:name=".CapturaMensajes"
+            android:exported="true"
+            android:label="Segundo cerebro: mensajes"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <!-- Revisa cada 15 min los avisos que deja el PC en la bóveda -->
         <service
             android:name=".AvisosJob"
