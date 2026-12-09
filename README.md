@@ -253,6 +253,25 @@ En la nota **`Buscar.md`** escribe `Buscar: plan de pagos` y deja de escribir. E
 
 Desde el PC: `python -m transcriptor buscar plan de pagos`.
 
+## Correos de Gmail en el segundo cerebro
+
+Cada correo nuevo se vuelve una nota en la carpeta `Correos` de la bóveda: asunto, remitente, fecha, adjuntos (solo los nombres), el texto y un enlace para abrirlo en Gmail. Solo pide permiso de **lectura**: no puede enviar, borrar ni cambiar nada. No trae spam, promociones ni redes sociales (se cambia en `gmail.consulta`, con el mismo buscador de Gmail).
+
+Configuración (una sola vez, ~10 min):
+
+1. En https://console.cloud.google.com crea un proyecto (p. ej. *Segundo cerebro*) y activa la **Gmail API**.
+2. En **Google Auth Platform**: tipo de usuario *Externo* y agrega tu Gmail como usuario de prueba. Luego, en *Público*, toca **Publicar app**: así el permiso no vence cada 7 días. Como es tu propia app, no hace falta que Google la verifique.
+3. En **Clientes → Crear cliente**, elige *App de escritorio*. Descarga el JSON y guárdalo como `%USERPROFILE%\.transcriptor\gmail_cliente.json`.
+4. En el PC:
+
+   ```powershell
+   pip install -r requirements.txt
+   python -m transcriptor gmail
+   ```
+
+   Se abre el navegador. Entra con tu Gmail; Google avisa que la app *no está verificada*: toca *Avanzado → Ir a …* y acepta el permiso de lectura. Ese mismo comando trae los correos de los últimos 30 días.
+5. Pon `gmail.activo: true` en `config.yaml`. Con `vigilar` corriendo, los correos nuevos llegan cada 15 minutos. Si el permiso se revoca, llega un aviso al celular; se arregla con `python -m transcriptor gmail --reautorizar`.
+
 ## Resumen 100 % local con Ollama
 
 1. Instala Ollama desde https://ollama.com (en Windows queda corriendo en segundo plano).

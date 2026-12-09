@@ -12,6 +12,7 @@
     python -m transcriptor preguntar "¿Qué quedé de hacer esta semana?"
     python -m transcriptor semana                       # resumen de esta semana (sin esperar al domingo)
     python -m transcriptor fichas "MAMÁ"                # rehacer ya la ficha de una persona (o un tema)
+    python -m transcriptor gmail                        # autorizar Gmail (la primera vez) y traer los correos nuevos
     python -m transcriptor voces                        # ver personas guardadas
     python -m transcriptor voces --borrar "Juan"        # borrar la huella de voz de alguien
     python -m transcriptor voces --unir "JUAN" "Juan Pérez"   # misma persona con dos nombres
@@ -74,6 +75,9 @@ def main(argv: list[str] | None = None) -> int:
 
     rs = sub.add_parser("respaldar", help="hace ya un respaldo cifrado (restic) de todo lo importante")
     rs.add_argument("--lista", action="store_true", help="solo mostrar los respaldos que hay")
+
+    gm = sub.add_parser("gmail", help="autoriza Gmail (solo lectura) y trae los correos nuevos a la bóveda")
+    gm.add_argument("--reautorizar", action="store_true", help="volver a dar el permiso (otra cuenta o permiso vencido)")
 
     ob = sub.add_parser("obsidian", help="pasa a la bóveda de Obsidian las grabaciones ya procesadas")
     ob.add_argument("carpetas", nargs="*", type=Path, help="carpetas de salida (por defecto: todas)")
@@ -265,6 +269,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Respaldo listo en {resp.cfg['repositorio']}" if ok else "El respaldo falló (mira el registro).")
         print(f"Contraseña: {resp.clave}  (guárdala también en otro lugar: sin ella no se puede restaurar)")
         return 0 if ok else 1
+
+    if args.comando == "gmail":
+        from . import gmail
+
+        g = gmail.Gmail(cfg)
+        if g.carpeta is None:
+            print("Activa la bóveda en config.yaml: obsidian.activo: true y obsidian.boveda: ...")
+            return 1
+        if args.reautorizar:
+            (gmail.carpeta_credenciales() / "gmail_token.json").unlink(missing_ok=True)
+        try:
+            s = gmail.sesion(autorizar=True)
+        except FileNotFoundError as e:
+            print(e)
+            return 1
+        nuevas = g.sincronizar(s)
+        print(f"{len(nuevas)} correo(s) nuevo(s) en {g.carpeta}")
+        if not cfg["gmail"].get("activo"):
+            print("Para que lleguen solos con \"vigilar\", pon en config.yaml: gmail.activo: true")
+        return 0
 
     if args.comando == "voces":
         bib = procesador.biblioteca()
