@@ -39,15 +39,23 @@ class Buzon(context: Context) {
         return null
     }
 
-    private fun carpeta(nombre: String): Pair<Uri, String> {
+    /** Subcarpeta del destino ("whatsapp" o "whatsapp/audios"), creada si no existe. */
+    private fun carpeta(ruta: String): Pair<Uri, String> {
         val arbol = destino ?: throw IllegalStateException("Falta elegir la carpeta de destino.")
-        val raiz = DocumentsContract.getTreeDocumentId(arbol)
-        val id = hijo(arbol, raiz, nombre) ?: DocumentsContract.getDocumentId(
-            DocumentsContract.createDocument(
-                resolver, DocumentsContract.buildDocumentUriUsingTree(arbol, raiz), Document.MIME_TYPE_DIR, nombre,
-            ) ?: throw IllegalStateException("No se pudo crear la carpeta $nombre")
-        )
+        var id = DocumentsContract.getTreeDocumentId(arbol)
+        for (nombre in ruta.split('/').filter { it.isNotEmpty() }) {
+            id = hijo(arbol, id, nombre) ?: DocumentsContract.getDocumentId(
+                DocumentsContract.createDocument(
+                    resolver, DocumentsContract.buildDocumentUriUsingTree(arbol, id), Document.MIME_TYPE_DIR, nombre,
+                ) ?: throw IllegalStateException("No se pudo crear la carpeta $nombre")
+            )
+        }
         return arbol to id
+    }
+
+    fun existe(subcarpeta: String, nombre: String): Boolean {
+        val (arbol, carpeta) = carpeta(subcarpeta)
+        return hijo(arbol, carpeta, nombre) != null
     }
 
     /** Documento `nombre` dentro de la subcarpeta, creado si no existe. */

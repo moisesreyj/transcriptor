@@ -126,6 +126,58 @@ class PruebasBoveda(unittest.TestCase):
         self.anotar(app="WhatsApp", chat="Mamá", grupo=False, de="Mamá", texto="¿vienes?", ts=ms(2026, 12, 9, 18, 0))
         self.assertEqual([p.name for p in me.revisar()], ["Mamá 2026-12-09.md"])
 
+    def test_notas_de_voz(self):
+        chat = ANDROID + "9/12/26, 7:30 - Mamá: ‎PTT-20261209-WA0003.opus (archivo adjunto)\n"
+        (self.celular / "whatsapp" / "Chat de WhatsApp con Mamá.txt").write_text(chat, encoding="utf-8")
+        (self.celular / "whatsapp" / "audios").mkdir()
+        (self.celular / "whatsapp" / "audios" / "PTT-20261209-WA0003.opus").write_bytes(b"audio")
+        me = mod.Mensajes(self.cfg)
+        me.revisar()
+        nota = self.notas / "WhatsApp/Mamá/Mamá 2026-12-09.md"
+        self.assertIn("> 🎤 *(transcribiendo...)*", nota.read_text(encoding="utf-8"))
+        self.assertEqual(me.pendientes, ["PTT-20261209-WA0003.opus"])
+
+        class Motor:
+            llamadas = []
+
+            def transcribir(self, ruta):
+                Motor.llamadas.append(Path(ruta).name)
+                return type("T", (), {"texto": " Mijo, ¿vienes\na almorzar? "})()
+
+        self.assertEqual(me.transcribir_pendientes(Motor()), 1)
+        self.assertEqual([p.name for p in me.revisar()], ["Mamá 2026-12-09.md"])
+        self.assertIn("  > 🎤 Mijo, ¿vienes a almorzar?", nota.read_text(encoding="utf-8"))
+        self.assertEqual(me.pendientes, [])
+        # Ya transcrita, no se vuelve a transcribir
+        me.revisar(forzar=True)
+        self.assertEqual(me.transcribir_pendientes(Motor()), 0)
+        self.assertEqual(Motor.llamadas, ["PTT-20261209-WA0003.opus"])
+
+    def test_nota_de_voz_dentro_del_zip(self):
+        with zipfile.ZipFile(self.celular / "whatsapp" / "Chat de WhatsApp con Juan.zip", "w") as z:
+            z.writestr("Chat de WhatsApp con Juan.txt", "[13/12/26, 9:15:02] Juan: <adjunto: 00000012-AUDIO.opus>\n")
+            z.writestr("00000012-AUDIO.opus", b"audio")
+        me = mod.Mensajes(self.cfg)
+        me.revisar()
+        vistos = []
+
+        class Motor:
+            def transcribir(self, ruta):
+                vistos.append(Path(ruta).read_bytes())
+                return type("T", (), {"texto": "hola"})()
+
+        me.transcribir_pendientes(Motor())
+        self.assertEqual(vistos, [b"audio"])
+        me.revisar()
+        self.assertIn("> 🎤 hola", (self.notas / "WhatsApp/Juan/Juan 2026-12-13.md").read_text(encoding="utf-8"))
+
+    def test_las_notas_de_voz_no_son_grabaciones(self):
+        from transcriptor.vigilante import es_audio
+
+        entrada = self.cfg["carpeta_entrada"]
+        self.assertFalse(es_audio(self.celular / "whatsapp" / "audios" / "PTT-1.opus", entrada))
+        self.assertTrue(es_audio(self.celular / "Grabación 1.m4a", entrada))
+
     def test_ignora_ocultos_y_otras_carpetas(self):
         (self.celular / "whatsapp" / ".Chat de WhatsApp con X.txt.parcial").write_text(ANDROID, encoding="utf-8")
         (self.celular / "notas.txt").write_text(ANDROID, encoding="utf-8")

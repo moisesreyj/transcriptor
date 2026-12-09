@@ -6,6 +6,8 @@ Llegan del celular por Syncthing, dentro de la carpeta de entrada:
   que llegan, no los que uno envía).
 - ``whatsapp/*.txt`` o ``*.zip``: chats exportados desde WhatsApp ("Exportar chat"), con todo el
   historial, también lo que uno escribió.
+- ``whatsapp/audios/``: las notas de voz de esos chats ("Incluir archivos"). Se transcriben con
+  Whisper (sin resumen) y el texto queda debajo del mensaje.
 
 Si un mensaje está en los dos, queda el del chat exportado. Las notas se rehacen cuando cambia
 alguno de esos archivos.
@@ -15,6 +17,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import tempfile
+import threading
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
@@ -29,6 +33,9 @@ PREFIJOS = ("chat de whatsapp con ", "whatsapp chat with ", "whatsapp chat - ", 
 _INVISIBLES = dict.fromkeys(map(ord, "‎‏‪‬﻿"))
 _ESPACIOS = {0x202F: " ", 0x00A0: " "}
 # 8/12/26, 20:30 - Ana: hola      |  [8/12/26, 8:30:15 p. m.] Ana: hola
+AUDIOS = {".opus", ".ogg", ".m4a", ".mp3", ".aac", ".amr", ".wav"}
+# "PTT-20261208-WA0003.opus (archivo adjunto)"  |  "<adjunto: 00000012-AUDIO-2026-12-08-20-30-15.opus>"
+_ADJUNTO = re.compile(r"([^\s<>:/\\]+\.(?:opus|ogg|m4a|mp3|aac|amr|wav))\b", re.I)
 _CABECERA = re.compile(
     r"^\[?(\d{1,2})[/.](\d{1,2})[/.](\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?\s*(?:m\.?)?\s*(?:\]\s*|-\s+)(.*)$",
     re.I,
@@ -43,6 +50,7 @@ class Mensaje:
     texto: str
     momento: datetime
     exportado: bool = False
+    audio: str = ""  # nota de voz adjunta (nombre del archivo), solo en chats exportados
 
     def clave(self) -> tuple:
         """Para reconocer el mismo mensaje visto en la notificación y en el chat exportado."""
@@ -109,7 +117,9 @@ def leer_exportado(ruta: Path, app: str = "WhatsApp") -> list[Mensaje]:
             continue  # avisos del sistema ("Los mensajes están cifrados...", "Juan se unió")
         de, texto = resto.split(": ", 1)
         if texto.strip():
-            res.append(Mensaje(app, chat, de.strip(), texto.strip(), momento, exportado=True))
+            m = _ADJUNTO.search(texto)
+            res.append(Mensaje(app, chat, de.strip(), texto.strip(), momento, exportado=True,
+                               audio=m.group(1) if m else ""))
     return res
 
 
@@ -132,7 +142,10 @@ def _ruta_nota(raiz: Path, app: str, chat: str, dia: date) -> Path:
     return raiz / obsidian.nombre_valido(app) / nombre / f"{nombre} {dia:%Y-%m-%d}.md"
 
 
-def nota_del_dia(app: str, chat: str, dia: date, mensajes: list[Mensaje]) -> str:
+def nota_del_dia(app: str, chat: str, dia: date, mensajes: list[Mensaje],
+                 voces: dict[str, str] | None = None, pendientes: set[str] = frozenset()) -> str:
+    """Nota de un chat en un día. ``voces``: transcripción de cada nota de voz por nombre de archivo."""
+    voces = voces or {}
     lineas = [
         "---",
         "tipo: mensajes",
@@ -148,6 +161,10 @@ def nota_del_dia(app: str, chat: str, dia: date, mensajes: list[Mensaje]) -> str
     for m in mensajes:
         texto = m.texto.replace("\n", "\n  ")
         lineas.append(f"- **{m.momento:%H:%M}** {m.de}: {texto}")
+        if m.audio in voces:
+            lineas.append(f"  > 🎤 {' '.join(voces[m.audio].split())}")
+        elif m.audio in pendientes:
+            lineas.append("  > 🎤 *(transcribiendo...)*")
     return "\n".join(lineas) + "\n"
 
 
@@ -160,6 +177,10 @@ class Mensajes:
                      if cfg_o.get("activo") and cfg_o.get("boveda") else None)
         self.origen = Path(self.cfg.get("origen") or config["carpeta_entrada"]).expanduser()
         self.estado_ruta = Path(config["carpeta_salida"]) / ".mensajes.json"
+        self.voces_ruta = Path(config["carpeta_salida"]) / ".notas_de_voz.json"
+        self.pendientes: list[str] = []  # notas de voz por transcribir (las calcula revisar())
+        self._audios: dict[str, Path | tuple[Path, str]] = {}
+        self._cerrojo = threading.Lock()
 
     @property
     def activo(self) -> bool:
@@ -167,9 +188,13 @@ class Mensajes:
 
     def fuentes(self) -> tuple[list[Path], list[Path]]:
         """Archivos de notificaciones y chats exportados que llegaron del celular."""
-        notificaciones, exportados = [], []
+        notificaciones, exportados, _ = self._buscar()
+        return notificaciones, exportados
+
+    def _buscar(self) -> tuple[list[Path], list[Path], list[Path]]:
+        notificaciones, exportados, audios = [], [], []
         if not self.origen.is_dir():
-            return notificaciones, exportados
+            return notificaciones, exportados, audios
         for ruta in self.origen.rglob("*"):
             partes = ruta.relative_to(self.origen).parts
             if any(p.startswith(".") or p.startswith("~syncthing~") for p in partes) or not ruta.is_file():
@@ -179,7 +204,63 @@ class Mensajes:
                 notificaciones.append(ruta)
             elif carpeta == "whatsapp" and ext in (".txt", ".zip"):
                 exportados.append(ruta)
-        return sorted(notificaciones), sorted(exportados)
+            elif ext in AUDIOS and any(p.lower() == "whatsapp" for p in partes[:-1]):
+                audios.append(ruta)
+        return sorted(notificaciones), sorted(exportados), sorted(audios)
+
+    # --- notas de voz ---
+    def voces(self) -> dict[str, str]:
+        try:
+            return json.loads(self.voces_ruta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _indice_audios(self, audios: list[Path], exportados: list[Path]) -> dict:
+        indice: dict[str, Path | tuple[Path, str]] = {}
+        for ruta in exportados:
+            if ruta.suffix.lower() == ".zip":
+                try:
+                    with zipfile.ZipFile(ruta) as z:
+                        for n in z.namelist():
+                            if Path(n).suffix.lower() in AUDIOS:
+                                indice.setdefault(Path(n).name, (ruta, n))
+                except (OSError, zipfile.BadZipFile):
+                    pass
+        indice.update({r.name: r for r in audios})
+        return indice
+
+    def transcribir_pendientes(self, motor, seguir=lambda: True) -> int:
+        """Transcribe las notas de voz que faltan (una a una; para si ``seguir()`` da False)."""
+        hechas = 0
+        for nombre in list(self.pendientes):
+            if not seguir():
+                break
+            fuente = self._audios.get(nombre)
+            if fuente is None:
+                continue
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    if isinstance(fuente, tuple):
+                        zip_ruta, miembro = fuente
+                        ruta = Path(tmp) / nombre
+                        with zipfile.ZipFile(zip_ruta) as z:
+                            ruta.write_bytes(z.read(miembro))
+                    else:
+                        ruta = fuente
+                    texto = motor.transcribir(ruta).texto.strip() or "(sin voz)"
+            except Exception as e:
+                log.warning("No se pudo transcribir la nota de voz %s: %s", nombre, e)
+                texto = "(no se pudo transcribir)"
+            voces = self.voces()
+            voces[nombre] = texto
+            self.voces_ruta.parent.mkdir(parents=True, exist_ok=True)
+            self.voces_ruta.write_text(json.dumps(voces, ensure_ascii=False, indent=0), encoding="utf-8")
+            if nombre in self.pendientes:  # revisar() pudo rehacer la lista mientras tanto
+                self.pendientes.remove(nombre)
+            hechas += 1
+        if hechas:
+            log.info("Mensajes: %d nota(s) de voz transcrita(s)", hechas)
+        return hechas
 
     @staticmethod
     def _firma(rutas: list[Path]) -> dict:
@@ -196,8 +277,12 @@ class Mensajes:
         """Rehace las notas si llegaron mensajes o chats nuevos. Devuelve las notas que cambiaron."""
         if not self.activo:
             return []
-        notificaciones, exportados = self.fuentes()
-        firma = self._firma(notificaciones + exportados)
+        with self._cerrojo:  # lo llaman "vigilar" y el hilo de las notas de voz
+            return self._revisar(forzar)
+
+    def _revisar(self, forzar: bool) -> list[Path]:
+        notificaciones, exportados, audios = self._buscar()
+        firma = self._firma(notificaciones + exportados + audios + [self.voces_ruta])
         try:
             previa = json.loads(self.estado_ruta.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -213,13 +298,17 @@ class Mensajes:
                 completos += leer_exportado(ruta)
             except (OSError, zipfile.BadZipFile) as e:
                 log.warning("No se pudo leer el chat %s: %s", ruta.name, e)
+        self._audios = self._indice_audios(audios, exportados)
+        voces = self.voces()
+        self.pendientes = list(dict.fromkeys(
+            m.audio for m in completos if m.audio in self._audios and m.audio not in voces))
         por_dia: dict[tuple, list[Mensaje]] = defaultdict(list)
         for m in unir(avisados, completos):
             por_dia[(m.app, m.chat, m.momento.date())].append(m)
         cambiadas = []
         for (app, chat, dia), lista in por_dia.items():
             ruta = _ruta_nota(self.raiz, app, chat, dia)
-            contenido = nota_del_dia(app, chat, dia, lista)
+            contenido = nota_del_dia(app, chat, dia, lista, voces, set(self.pendientes))
             if not ruta.exists() or ruta.read_text(encoding="utf-8") != contenido:
                 obsidian._escribir_si_cambia(ruta, contenido)
                 cambiadas.append(ruta)

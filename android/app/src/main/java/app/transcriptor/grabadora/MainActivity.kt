@@ -206,7 +206,7 @@ class MainActivity : Activity() {
             "Mensajes de WhatsApp y Teams: $mensajes\n\n" +
             "Las grabaciones se copian al destino; Syncthing las envía al PC y allá se transcriben. " +
             "Lo copiado hace más de ${Importador.DIAS_BORRAR} días se borra de la grabadora.\n\n" +
-            "Chats completos: en WhatsApp, abre el chat → ⋮ → Más → Exportar chat → Sin archivos → Segundo cerebro."
+            "Chats completos: en WhatsApp, abre el chat → ⋮ → Más → Exportar chat → Incluir archivos (para transcribir sus audios) → Segundo cerebro."
     }
 
     private fun nombreCorto(arbol: Uri): String {

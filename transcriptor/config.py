@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+# Carpetas de la entrada cuyos audios no son grabaciones (notas de voz de WhatsApp: van a los chats)
+CARPETAS_SIN_GRABACIONES = {"whatsapp"}
 EXTENSIONES_AUDIO = {".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac", ".wma", ".aac", ".mp4"}
 
 POR_DEFECTO: dict[str, Any] = {
