@@ -167,6 +167,18 @@ class PruebasBoveda(unittest.TestCase):
         with open(ruta, "a", encoding="utf-8") as f:
             f.write(json.dumps(m) + "\n")
 
+    def test_ignora_avisos_de_la_app_y_marcas_invisibles(self):
+        self.anotar(app="WhatsApp", chat="WhatsApp", grupo=False, de="WhatsApp",
+                    texto="Comprobando si hay mensajes nuevos", ts=ms(2026, 12, 9, 5, 30))
+        for chat in ("Almuerzo al gratin", "‎Almuerzo al gratin"):
+            self.anotar(app="WhatsApp", chat=chat, grupo=True, de="~ Edison", texto="Jajaja",
+                        ts=ms(2026, 12, 9, 9, 0))
+        mod.Mensajes(self.cfg).revisar()
+        self.assertEqual(sorted(p.name for p in (self.notas / "WhatsApp").iterdir()), ["Almuerzo al gratin"])
+        texto = (self.notas / "WhatsApp/Almuerzo al gratin/Almuerzo al gratin 2026-12-09.md").read_text(encoding="utf-8")
+        self.assertEqual(texto.count("Jajaja"), 1)
+        self.assertIn("~ Edison: Jajaja", texto)
+
     def test_notas_por_chat_y_dia(self):
         (self.celular / "whatsapp" / "Chat de WhatsApp con Mamá.txt").write_text(ANDROID, encoding="utf-8")
         self.anotar(app="Teams", chat="Proyecto X", grupo=True, de="Ana", texto="¿Revisaste?", ts=ms(2026, 12, 9, 10, 0))

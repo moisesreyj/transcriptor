@@ -184,6 +184,24 @@ class PruebasSincronizar(unittest.TestCase):
         with self.assertRaises(PermissionError):
             g.sincronizar()
 
+    def test_sin_internet_no_es_falta_de_permiso(self):
+        """Al despertar el PC sin red, renovar el permiso falla: no hay que pedir que se autorice."""
+        from unittest import mock
+
+        from google.auth import exceptions
+        from google.oauth2.credentials import Credentials
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "gmail_token.json").write_text(json.dumps({
+                "token": "viejo", "refresh_token": "r", "client_id": "c", "client_secret": "s",
+                "expiry": "2020-01-01T00:00:00Z"}), encoding="utf-8")
+            with mock.patch.object(mod, "carpeta_credenciales", return_value=Path(tmp)):
+                with mock.patch.object(Credentials, "refresh", side_effect=exceptions.TransportError("sin red")):
+                    with self.assertRaises(exceptions.TransportError):
+                        mod.sesion()
+                with mock.patch.object(Credentials, "refresh", side_effect=exceptions.RefreshError("invalid_grant")):
+                    self.assertIsNone(mod.sesion())
+
     def test_sin_boveda_no_esta_activo(self):
         self.cfg["obsidian"]["activo"] = False
         self.assertFalse(mod.Gmail(self.cfg).activo)
