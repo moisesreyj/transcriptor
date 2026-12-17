@@ -2,6 +2,10 @@
 
 La nota "Voces por nombrar" lista cada voz sin nombre con un audio corto para escucharla y una
 línea "Nombre:". Lo que el usuario escribe ahí se aplica igual que con el comando `etiquetar`.
+
+La app de Android las muestra de una en una ("Clasificar voces"). El PC le deja la lista en
+``<bóveda>/.avisos/voces.json`` y ella responde en ``<entrada>/<celular>/voces/respuestas.json``.
+Cada archivo lo escribe un solo equipo: así Syncthing nunca crea copias en conflicto.
 """
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ import logging
 import re
 import shutil
 import threading
+import time
 import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -29,6 +34,7 @@ _NOMBRE = re.compile(r"^\s*\**Nombre\**\s*:\**\s*(.*?)\s*$", re.I)
 _UNIR = re.compile(r"^\s*[-*]?\s*\**Unir\**\s*:\**\s*(.+?)\s*(?:->|→|=>|>)\s*(.+?)\s*$", re.I)
 UNIR = "## Unir personas"
 MAX_HECHAS = 5
+ESPERA_CELULAR = 180  # segundos sin respuestas nuevas antes de rehacer una grabación clasificada a medias
 
 
 def leer_uniones(texto: str) -> list[tuple[str, str]]:
@@ -89,6 +95,7 @@ class VocesObsidian:
             return
         with _cerrojo:
             self._aplicar()
+            self._aplicar_celular()
             self._unir()
             self.escribir()
 
@@ -167,6 +174,80 @@ class VocesObsidian:
             except Exception:
                 log.exception("No se pudieron aplicar los nombres de %s", carpeta.name)
 
+    # --- la app de Android ---
+    @property
+    def _ruta_celular(self) -> Path:
+        return self.p.salida / ".voces_celular.json"  # hora de la última respuesta aplicada a cada voz
+
+    def respuestas_celular(self) -> dict[str, dict]:
+        """{"grabación/HABLANTE_N": {"nombre": ..., "ts": ms}} de lo clasificado en la app."""
+        res: dict[str, dict] = {}
+        entrada = Path(self.p.config["carpeta_entrada"])
+        for ruta in entrada.rglob("respuestas.json") if entrada.is_dir() else []:
+            if ruta.parent.name != "voces" or any(x.startswith(".") for x in ruta.relative_to(entrada).parts):
+                continue
+            try:
+                for clave, r in json.loads(ruta.read_text(encoding="utf-8"))["respuestas"].items():
+                    nombre, ts = str(r["nombre"]).strip(), int(r["ts"])
+                    if nombre and ts > res.get(clave, {}).get("ts", 0):
+                        res[clave] = {"nombre": nombre, "ts": ts}
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue  # a medio sincronizar: se lee en la próxima vuelta
+        return res
+
+    def _aplicar_celular(self) -> None:
+        """Aplica lo clasificado en la app, también las correcciones de voces que ya tenían nombre."""
+        respuestas = self.respuestas_celular()
+        if not respuestas:
+            return
+        try:
+            aplicadas = json.loads(self._ruta_celular.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            aplicadas = {}
+        por_carpeta: dict[str, dict[str, dict]] = {}
+        for clave, r in respuestas.items():
+            nombre_carpeta, _, voz = clave.rpartition("/")
+            por_carpeta.setdefault(nombre_carpeta, {})[voz] = r
+        carpetas = {c.name: c for c in self.p.salida.iterdir() if c.is_dir()} if self.p.salida.exists() else {}
+        for nombre_carpeta, voces in por_carpeta.items():
+            carpeta = carpetas.get(nombre_carpeta)
+            info = hb.leer_info(carpeta) if carpeta else None
+            if not info:
+                continue
+            faltan = hb.pendientes(info)
+            nuevas = {v: r for v, r in voces.items() if v in info["hablantes"]
+                      and (v in faltan or r["ts"] > aplicadas.get(f"{nombre_carpeta}/{v}", 0))}
+            if not nuevas:
+                continue
+            # Cada cambio rehace el resumen: se espera a que termine con las voces de la grabación
+            reciente = time.time() - max(r["ts"] for r in nuevas.values()) / 1000 < ESPERA_CELULAR
+            if reciente and any(v not in nuevas for v in faltan):
+                continue
+            conocidas = {_clave(n): n for n in self.p.biblioteca().personas}
+            nombres = {}
+            for v, r in nuevas.items():
+                texto = r["nombre"]
+                nombres[v] = "-" if texto == "-" else conocidas.get(_clave(texto), obsidian.nombre_valido(texto))
+            nombres = {v: n for v, n in nombres.items() if n}
+            try:
+                if self.p.etiquetar(carpeta, mostrar=log.debug, todos=True, respuestas=nombres):
+                    log.info("Voces clasificadas en el celular en %s: %s", nombre_carpeta,
+                             ", ".join(f"{k} = {v}" for k, v in nombres.items()))
+            except Exception:
+                log.exception("No se pudieron aplicar los nombres de %s", nombre_carpeta)
+                if set(hb.pendientes(hb.leer_info(carpeta) or {"hablantes": {}})) & set(nombres):
+                    continue  # no alcanzó a guardarlos: se reintenta
+            aplicadas.update({f"{nombre_carpeta}/{v}": r["ts"] for v, r in nuevas.items()})
+            self._ruta_celular.write_text(json.dumps(aplicadas), encoding="utf-8")
+
+    def _escribir_cola(self, voces: list[dict]) -> None:
+        """Lista de voces por clasificar para la app; las personas más frecuentes van primero."""
+        personas = self.p.biblioteca().personas
+        orden = sorted(personas, key=lambda n: (-len(personas[n]), _clave(n)))
+        ruta = self.bov.raiz / ".avisos" / "voces.json"
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        obsidian._escribir_si_cambia(ruta, json.dumps({"personas": orden, "voces": voces}, ensure_ascii=False, indent=1))
+
     def escribir(self) -> None:
         """Regenera la nota con las voces pendientes; conserva lo ya escrito y no aplicado."""
         if not self.bov:
@@ -182,10 +263,12 @@ class VocesObsidian:
             "Escucha cada voz y escribe quién es después de **Nombre:**. Escribe **sí** para aceptar "
             "la sugerencia o **-** para ignorar la voz (TV, ruido). En menos de un minuto se aplica: "
             "la grabación se actualiza con los nombres y la voz se reconocerá sola la próxima vez.",
+            "En el celular es más cómodo con la app **Grabadora → Clasificar voces**: una por una, con botones.",
         ]
         if conocidas:
             partes.append("Personas conocidas: " + ", ".join(conocidas))
         vigentes: set[Path] = set()
+        cola: list[dict] = []
         grabaciones = {c: n for n, c in self._grabaciones().items() if n != c.name}
         carpetas = self.p.carpetas_pendientes()
         for carpeta in sorted(carpetas, key=lambda c: c.name, reverse=True):
@@ -202,7 +285,12 @@ class VocesObsidian:
                 total = sum(s.fin - s.inicio for s in segs)
                 n = len(segs)
                 voz = [f"#### {etq} · {n} {'intervención' if n == 1 else 'intervenciones'}, {_mmss(total)} hablando"]
+                item = {"id": f"{carpeta.name}/{etq}", "grabacion": nota or carpeta.name, "voz": etq,
+                        "intervenciones": n, "hablando": _mmss(total), "sugerencia": "", "similitud": 0, "audio": "",
+                        "frases": [{"cuando": _mmss(s.inicio), "texto": s.texto[:300]} for s in segs[:3]]}
+                cola.append(item)
                 if h.get("nombre") and h.get("similitud") is not None:
+                    item.update(sugerencia=h["nombre"], similitud=round(h["similitud"] * 100))
                     voz.append(f"¿Es **{h['nombre']}**? ({h['similitud']:.0%})")
                 muestra = carpeta / "muestras" / f"{etq}.wav"
                 if muestra.exists():
@@ -211,7 +299,8 @@ class VocesObsidian:
                         copia.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(muestra, copia)
                     vigentes.add(copia)
-                    voz.append(f"![[{copia.relative_to(self.bov.raiz).as_posix()}]]")
+                    item["audio"] = copia.relative_to(self.bov.raiz).as_posix()
+                    voz.append(f"![[{item['audio']}]]")
                 for s in segs[:2]:
                     texto = s.texto if len(s.texto) <= 160 else s.texto[:157] + "..."
                     voz.append(f"> [{_mmss(s.inicio)}] {texto}")
@@ -229,6 +318,8 @@ class VocesObsidian:
         partes.append("\n\n".join(unir))
         partes.append(f"{obsidian.MIS_NOTAS}\n\n{obsidian.mis_notas_de(self.nota)}".rstrip())
         obsidian._escribir_si_cambia(self.nota, "\n\n".join(partes) + "\n")
+
+        self._escribir_cola(cola)
 
         # Audios de voces que ya tienen nombre: ya no hacen falta en la bóveda
         if self.audios.is_dir():

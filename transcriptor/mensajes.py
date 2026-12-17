@@ -18,6 +18,7 @@ Llegan del celular por Syncthing, dentro de la carpeta de entrada:
   de qué chat son, no se guardan.
 - ``whatsapp/archivos/<chat>/``: fotos, videos y documentos de los chats que la persona eligió en
   la app. Se copian a la bóveda, junto a las notas del chat, y se muestran en el mensaje.
+- Los chats de Teams del trabajo, completos, llegan aparte por OneDrive (ver ``teams.py``).
 
 Si un mensaje está en los dos, queda el del chat exportado. Las notas se rehacen cuando cambia
 alguno de esos archivos.
@@ -102,8 +103,12 @@ def leer_notificaciones(ruta: Path) -> list[Mensaje]:
         try:
             d = json.loads(linea)
             app, chat, de = d["app"], _limpio(d["chat"]), _limpio(d.get("de") or d["chat"])
-            if chat.casefold() in _AVISOS_DE_LA_APP:
-                continue  # "Comprobando si hay mensajes nuevos", "Revisando nuevas llamadas…"
+            if chat.casefold() in _AVISOS_DE_LA_APP or _AVISO_DEL_SISTEMA.search(chat):
+                continue  # "Comprobando si hay mensajes nuevos", "No se pudo completar la copia de seguridad"
+            if _CODIGO.search(d["texto"]):
+                continue  # códigos de verificación: no sirven y no deben guardarse
+            if AVISO_BOT.search(d["texto"]):
+                continue  # "Juan added read.ai meeting notes to the meeting...": aviso automático
             res.append(Mensaje(app, chat, de, d["texto"], datetime.fromtimestamp(int(d["ts"]) / 1000)))
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
@@ -112,6 +117,14 @@ def leer_notificaciones(ruta: Path) -> list[Mensaje]:
 
 # Notificaciones de la propia app, no de un chat
 _AVISOS_DE_LA_APP = {"whatsapp", "whatsapp business", "teams", "microsoft teams"}
+# Avisos de WhatsApp que llegan con su propio título, como si fueran un chat
+_AVISO_DEL_SISTEMA = re.compile(
+    r"copia de seguridad|backup|ubicaci[oó]n en tiempo real|live location|localiza[cç][aã]o em tempo real",
+    re.I)
+# Avisos automáticos de bots de reuniones en Teams
+AVISO_BOT = re.compile(r"added read\.ai meeting notes|agregó las notas de reunión de read\.ai", re.I)
+_CODIGO = re.compile(r"c[oó]digo de (?:verificaci[oó]n|seguridad|acceso)|verification code|security code"
+                     r"|c[oó]digo de verifica[cç][aã]o", re.I)
 
 
 def _limpio(nombre: str) -> str:
@@ -386,6 +399,7 @@ class Mensajes:
         self.estado_ruta = Path(config["carpeta_salida"]) / ".mensajes.json"
         self.voces_ruta = Path(config["carpeta_salida"]) / ".notas_de_voz.json"
         self.fotos_ruta = Path(config["carpeta_salida"]) / ".fotos.json"  # descripción de cada foto
+        self.teams_nombres_ruta = Path(config["carpeta_salida"]) / ".teams_chats.json"  # id → nombre del chat
         self.cfg_resumen = config.get("resumen", {})
         self.fotos_pendientes: list[str] = []  # fotos por describir (las calcula revisar())
         self._fotos: dict[str, Path] = {}  # nombre → copia en la bóveda
@@ -552,10 +566,35 @@ class Mensajes:
         with self._cerrojo:  # lo llaman "vigilar" y el hilo de las notas de voz
             return self._revisar(forzar)
 
+    def carpeta_teams(self) -> Path | None:
+        """Donde OneDrive deja los chats de Teams que guarda el flujo de Power Automate."""
+        from . import teams
+
+        if self.cfg.get("teams_carpeta"):
+            return Path(self.cfg["teams_carpeta"]).expanduser()
+        return teams.carpeta_por_defecto()
+
+    def _mensajes_teams(self, leidos: list, avisados: list[Mensaje]) -> list[Mensaje]:
+        from . import teams
+
+        try:
+            nombres = json.loads(self.teams_nombres_ruta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            nombres = {}
+        antes = dict(nombres)
+        res = teams.nombrar(leidos, avisados, self.cfg.get("teams_yo", ""), nombres)
+        if nombres != antes:
+            self.teams_nombres_ruta.parent.mkdir(parents=True, exist_ok=True)
+            self.teams_nombres_ruta.write_text(json.dumps(nombres, ensure_ascii=False, indent=0), encoding="utf-8")
+        return res
+
     def _revisar(self, forzar: bool) -> list[Path]:
+        from . import teams
+
         notificaciones, exportados, audios, indices, archivos, imagenes = self._buscar()
+        rutas_teams, leidos_teams = teams.leer_carpeta(self.carpeta_teams())
         firma = self._firma(notificaciones + exportados + audios + indices + archivos + imagenes
-                            + [self.voces_ruta, self.fotos_ruta])
+                            + rutas_teams + [self.voces_ruta, self.fotos_ruta])
         try:
             previa = json.loads(self.estado_ruta.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -571,6 +610,7 @@ class Mensajes:
                 completos += leer_exportado(ruta)
             except (OSError, zipfile.BadZipFile) as e:
                 log.warning("No se pudo leer el chat %s: %s", ruta.name, e)
+        completos += self._mensajes_teams(leidos_teams, avisados)
         self._audios = self._indice_audios(audios, exportados)
         # Notas de voz que copió la app sin chat: las que no vienen en un chat exportado
         en_chats = {m.audio for m in completos if m.audio}

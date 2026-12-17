@@ -79,6 +79,19 @@ class PruebasLeer(unittest.TestCase):
         self.assertEqual(len(msgs), 1)
         self.assertFalse(msgs[0].exportado)
 
+    def test_notificaciones_sin_avisos_del_sistema_ni_codigos(self):
+        def linea(chat, texto):
+            return json.dumps({"app": "WhatsApp", "chat": chat, "de": chat, "texto": texto,
+                               "ts": ms(2026, 12, 12, 10, 0, 0)}, ensure_ascii=False)
+        ruta = self.escribir("2026-12-12.jsonl", "\n".join([
+            linea("No se pudo completar la copia de seguridad", "Toca para más información."),
+            linea("Ubicación en tiempo real de WhatsApp", "Compartiendo ubicación en tiempo real"),
+            linea("Mercado Libre Seguridad", "Tu código de verificación es 551009. No lo compartas con nadie."),
+            linea("Daily Componentes", "Juan Carlos added read.ai meeting notes to the meeting (recording enabled)."),
+            linea("Mamá", "¿Vienes a almorzar?"),
+        ]))
+        self.assertEqual([m.chat for m in mod.leer_notificaciones(ruta)], ["Mamá"])
+
     def test_unir_prefiere_el_exportado(self):
         exportados = mod.leer_exportado(self.escribir("Chat de WhatsApp con Mamá.txt", ANDROID))
         avisado = mod.Mensaje("WhatsApp", "Mamá", "Mamá", "Hola mijo\n¿ya comiste?", datetime(2026, 12, 8, 20, 30, 40))
@@ -154,6 +167,8 @@ class PruebasBoveda(unittest.TestCase):
         self.cfg["carpeta_entrada"] = raiz / "entrada"
         self.cfg["carpeta_salida"] = raiz / "salida"
         self.cfg["obsidian"].update(activo=True, boveda=str(raiz / "boveda"))
+        # que no lea los chats de Teams reales del OneDrive del trabajo
+        self.cfg["mensajes"]["teams_carpeta"] = str(raiz / "sin_teams")
         self.celular = raiz / "entrada" / "celular"
         (self.celular / "mensajes").mkdir(parents=True)
         (self.celular / "whatsapp").mkdir()
