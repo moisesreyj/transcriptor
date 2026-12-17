@@ -120,6 +120,10 @@ mensajes:
   carpeta: Mensajes
   describir_fotos: true         # Claude describe las fotos de los chats elegidos
   modelo_fotos: claude-haiku-5-5   # unos centavos por cada 100 fotos
+  # Chats de Teams del trabajo que guarda el flujo de Power Automate en OneDrive (un JSON por
+  # mensaje). Por defecto se busca "OneDrive - <empresa>/SegundoCerebro/Teams".
+  # teams_carpeta: "C:/Users/yo/OneDrive - Empresa/SegundoCerebro/Teams"
+  # teams_yo: "Tu nombre en Teams"   # para no ponerte en el nombre de los chats (se adivina solo)
 
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
 espera_archivo_estable: 5

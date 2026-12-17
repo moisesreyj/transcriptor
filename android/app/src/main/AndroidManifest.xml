@@ -27,6 +27,14 @@
                 android:resource="@xml/dispositivo_grabadora" />
         </activity>
 
+        <!-- Voces por clasificar, una por pantalla -->
+        <activity
+            android:name=".ClasificarVoces"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
+
         <!-- "Compartir" desde WhatsApp → Exportar chat: guarda el chat para el segundo cerebro -->
         <activity
             android:name=".RecibirChat"

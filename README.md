@@ -145,6 +145,8 @@ La app guarda los mensajes de WhatsApp y Teams en la carpeta de destino, y Synct
 - **Fotos, videos y documentos al exportar:** la primera vez que exportas un chat con *Incluir archivos*, la app pregunta *«¿Guardar también las fotos, videos y documentos de este chat?»*; lo que respondas queda para ese chat (se cambia con el mismo botón).
 - **En Obsidian:** los archivos se copian a `Mensajes/WhatsApp/<chat>/archivos/` y se ven dentro del mensaje (fotos, videos y PDF; el resto como enlace). **Claude describe cada foto** en una o dos frases y transcribe su texto si lo tiene (pantallazos, facturas, tableros), así se encuentran buscando: `> 🖼️ ...`. Cada foto se describe una vez (`salida\.fotos.json`) con Claude Haiku, unos centavos por cada 100 fotos (`mensajes.modelo_fotos` para otro modelo; `describir_fotos: false` para no hacerlo).
 
+- **Teams del trabajo, completo:** el flujo de Power Automate *Segundo cerebro - Chats de Teams* guarda cada mensaje de tus chats (también los tuyos) como un JSON en `OneDrive - <empresa>/SegundoCerebro/Teams`. Con el OneDrive del trabajo sincronizado en el PC, quedan en `Mensajes/Teams/<chat>/`. El nombre del chat se toma del aviso del celular; si no hubo, de quienes escriben. Otra carpeta: `mensajes.teams_carpeta`.
+
 Si un mensaje está en los dos, queda una sola vez. Con `vigilar` corriendo, las notas se actualizan solas cada minuto; para hacerlo ya: `python -m transcriptor mensajes` (con `--sin-audios` no transcribe).
 
 ## Segundo cerebro en Obsidian
@@ -337,7 +339,13 @@ python -m transcriptor voces --borrar "Juan"   # borrar la huella de voz de algu
 
 Al etiquetar: **Enter** acepta la sugerencia (o lo deja para después), **`-`** ignora esa voz (ruido, TV, alguien que no importa).
 
-### Poner nombres desde Obsidian (también desde el celular)
+### Clasificar voces en el celular (lo más cómodo)
+
+En la app **Grabadora** toca **Clasificar voces**. Sale una voz por pantalla y suena sola: toca el nombre de la persona, escribe otro, o **Descartar** (TV, ruido, desconocidos), y pasa a la siguiente. Con *Anterior* puedes corregir y con *Saltar* dejarla para después. También se abre desde el aviso de una grabación con voces nuevas.
+
+El PC deja la lista en `<bóveda>/.avisos/voces.json` y la app responde en `<destino>/voces/respuestas.json`; cada archivo lo escribe un solo equipo, así que no hay copias en conflicto. Los nombres de una grabación se aplican juntos cuando terminas con todas sus voces (o a los 3 minutos sin respuestas nuevas), para rehacer el resumen una sola vez.
+
+### Poner nombres desde Obsidian
 
 Si la bóveda de Obsidian está activa, la nota **`Voces por nombrar.md`** lista cada voz sin nombre con un audio corto para escucharla, lo que dijo y una línea `Nombre:`. Escribe ahí el nombre, **`sí`** para aceptar la sugerencia o **`-`** para ignorar la voz. Mientras `vigilar` esté corriendo, en menos de un minuto se aplica igual que con `etiquetar`: se guarda la huella de voz, se regeneran la transcripción y el resumen, y la voz sale de la lista. Si escribes un nombre que ya existe sin tildes o con otras mayúsculas ("moises rey"), se usa el nombre que ya existe. Los audios están en `Voces/` y se borran cuando la voz ya tiene nombre.
 

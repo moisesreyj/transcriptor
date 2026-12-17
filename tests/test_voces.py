@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import HTTPServer
 from pathlib import Path
@@ -281,6 +282,68 @@ class PruebasVoces(unittest.TestCase):
         self.assertEqual(sorted(p0.biblioteca().personas), ["Ana", "juan"])
         self.assertIn("juan.md", [r.name for r in (boveda / "Personas").glob("*.md")])
         self.assertIn("✅ JUAN → juan (1 grabación(es)).", nota.read_text(encoding="utf-8"))
+
+    def test_clasificar_voces_desde_la_app(self):
+        from transcriptor import voces_obsidian as vo
+
+        boveda = self.tmp / "boveda"
+        self.cfg["obsidian"].update(activo=True, boveda=str(boveda))
+        self.cfg["carpeta_entrada"] = self.tmp / "entrada"
+        p = self._procesador(VOZ_JUAN, VOZ_ANA)
+        b = p.biblioteca()
+        b.agregar("Juan Pérez", list(parecida(VOZ_JUAN, 1.5)), "antes/HABLANTE_1")
+        b.guardar()
+        d = p.procesar(self._audio("reunion1.mp3"))
+        cola_ruta = boveda / ".avisos" / "voces.json"
+        cola = json.loads(cola_ruta.read_text(encoding="utf-8"))
+        self.assertEqual(cola["personas"], ["Juan Pérez"])
+        self.assertEqual([v["id"] for v in cola["voces"]], [f"{d.name}/HABLANTE_1", f"{d.name}/HABLANTE_2"])
+        self.assertEqual(cola["voces"][0]["sugerencia"], "Juan Pérez")
+        self.assertTrue((boveda / cola["voces"][0]["audio"]).is_file())
+        self.assertTrue(cola["voces"][0]["frases"][0]["texto"])
+
+        ruta = self.tmp / "entrada" / "celular" / "voces" / "respuestas.json"
+        ruta.parent.mkdir(parents=True)
+
+        def responder(hace=0, **nombres):
+            ts = int((time.time() - hace) * 1000)
+            previas = json.loads(ruta.read_text(encoding="utf-8"))["respuestas"] if ruta.exists() else {}
+            previas.update({f"{d.name}/{v}": {"nombre": n, "ts": ts} for v, n in nombres.items()})
+            ruta.write_text(json.dumps({"respuestas": previas}), encoding="utf-8")
+            antes = len(ApiFalsa.peticiones)
+            p.nota_de_voces(aplicar=True)
+            return len(ApiFalsa.peticiones) - antes
+
+        # A medio clasificar no se rehace el resumen; con la última voz se aplican las dos de una vez
+        self.assertEqual(responder(HABLANTE_1="juan perez"), 0)
+        self.assertEqual(hb.pendientes(hb.leer_info(d)), ["HABLANTE_1", "HABLANTE_2"])
+        self.assertEqual(responder(HABLANTE_2="-"), 1)
+        info = hb.leer_info(d)["hablantes"]
+        self.assertEqual((info["HABLANTE_1"]["nombre"], info["HABLANTE_2"]["estado"]), ("Juan Pérez", "ignorado"))
+        self.assertEqual(json.loads(cola_ruta.read_text(encoding="utf-8"))["voces"], [])
+        self.assertEqual(responder(), 0)  # lo aplicado no se repite
+
+        # Corregir una voz ya clasificada
+        time.sleep(0.01)
+        self.assertEqual(responder(HABLANTE_2="Ana"), 1)
+        self.assertEqual(hb.leer_info(d)["hablantes"]["HABLANTE_2"]["nombre"], "Ana")
+
+        # Un archivo a medio sincronizar no rompe nada
+        ruta.write_text('{"respuestas": {', encoding="utf-8")
+        self.assertEqual(vo.VocesObsidian(p).respuestas_celular(), {})
+
+    def test_clasificacion_a_medias_se_aplica_tras_la_espera(self):
+        self.cfg["obsidian"].update(activo=True, boveda=str(self.tmp / "boveda"))
+        self.cfg["carpeta_entrada"] = self.tmp / "entrada"
+        p = self._procesador(VOZ_JUAN, VOZ_ANA)
+        d = p.procesar(self._audio("reunion1.mp3"))
+        ruta = self.tmp / "entrada" / "celular" / "voces" / "respuestas.json"
+        ruta.parent.mkdir(parents=True)
+        ruta.write_text(json.dumps({"respuestas": {
+            f"{d.name}/HABLANTE_1": {"nombre": "Juan", "ts": int((time.time() - 600) * 1000)},
+            "../fuera/HABLANTE_1": {"nombre": "Nadie", "ts": 1}}}), encoding="utf-8")
+        p.nota_de_voces(aplicar=True)
+        self.assertEqual(hb.pendientes(hb.leer_info(d)), ["HABLANTE_2"])
 
     def test_leer_respuestas(self):
         from transcriptor import voces_obsidian as vo

@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var fotos: MediosWhatsApp
     private lateinit var estado: TextView
     private lateinit var resumen: TextView
+    private lateinit var clasificar: Button
     @Volatile private var ocupado = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,6 +41,8 @@ class MainActivity : Activity() {
         resumen = TextView(this).apply { textSize = 15f; setPadding(0, 0, 0, m) }
         col.addView(estado); col.addView(resumen)
         fun boton(texto: String, accion: () -> Unit) = col.addView(Button(this).apply { text = texto; setOnClickListener { accion() } })
+        clasificar = Button(this).apply { setOnClickListener { startActivity(Intent(context, ClasificarVoces::class.java)) } }
+        col.addView(clasificar, 0)
         boton("Importar ahora") { importar(esperarMontaje = false) }
         boton("Agregar grabadora (elige su carpeta REC_FILE)") { elegirCarpeta(PEDIR_ORIGEN) }
         boton("Elegir carpeta de destino (la que envía Syncthing)") { elegirCarpeta(PEDIR_DESTINO) }
@@ -107,6 +110,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::resumen.isInitialized) actualizar(estado.text?.toString())
+        clasificar.text = "🗣️ Clasificar voces"
+        thread {
+            val n = runCatching { Voces(this).pendientes().size }.getOrDefault(0)
+            if (n > 0) runOnUiThread { clasificar.text = "🗣️ Clasificar voces ($n)" }
+        }
     }
 
     private fun elegirChatsConArchivos() {

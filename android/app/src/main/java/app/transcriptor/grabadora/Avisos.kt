@@ -41,6 +41,14 @@ class Avisos(private val context: Context) {
         return null
     }
 
+    /** Archivo de la bóveda por su ruta ("Voces/x/y.wav"), o null si no está (o no ha llegado). */
+    fun documento(ruta: String): Uri? {
+        val arbol = Uri.parse(boveda ?: return null)
+        var id = DocumentsContract.getTreeDocumentId(arbol)
+        for (nombre in ruta.split('/')) id = hijo(arbol, id, nombre) ?: return null
+        return DocumentsContract.buildDocumentUriUsingTree(arbol, id)
+    }
+
     fun nombreBoveda(): String {
         val arbol = Uri.parse(boveda ?: return "")
         val uri = DocumentsContract.buildDocumentUriUsingTree(arbol, DocumentsContract.getTreeDocumentId(arbol))
@@ -92,15 +100,21 @@ class Avisos(private val context: Context) {
             context, a.id.toInt(), abrir.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val n = Notification.Builder(context, CANAL)
+        val constructor = Notification.Builder(context, CANAL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle(a.titulo)
             .setContentText(a.texto)
             .setStyle(Notification.BigTextStyle().bigText(a.texto))
             .setContentIntent(pendiente)
             .setAutoCancel(true)
-            .build()
-        runCatching { nm.notify(a.id.toInt(), n) }  // sin permiso de notificaciones no hace nada
+        if ("por nombrar" in a.texto) {  // la grabación trae voces nuevas
+            val clasificar = PendingIntent.getActivity(
+                context, 0, Intent(context, ClasificarVoces::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            constructor.addAction(Notification.Action.Builder(null, "Clasificar voces", clasificar).build())
+        }
+        runCatching { nm.notify(a.id.toInt(), constructor.build()) }  // sin permiso de notificaciones no hace nada
     }
 
     companion object {
