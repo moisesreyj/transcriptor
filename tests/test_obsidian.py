@@ -231,6 +231,22 @@ class PruebasObsidian(unittest.TestCase):
         p.a_obsidian(destino)
         self.assertIn(f"- [x] {tarea}", self.nota()[1])
 
+    def test_tarea_marcada_en_copia_en_conflicto(self):
+        """Syncthing guardó lo del celular como copia: la tarea igual queda hecha y la copia sale."""
+        self.procesar()
+        ruta, _ = self.nota()
+        tarea = "Leer el Código Sustantivo del Trabajo (Juan, viernes)"
+        pend = (self.boveda / "Pendientes.md").read_text(encoding="utf-8")
+        copia = self.boveda / "Pendientes.sync-conflict-20261215-180315-LMYQPPF.md"
+        copia.write_text(pend.replace("- [ ]", "- [x]").replace("\n", "\r\n"), encoding="utf-8")
+        con_notas = self.boveda / "Pendientes.sync-conflict-20261215-190000-LMYQPPF.md"
+        con_notas.write_text(pend.rstrip() + "\n\nLlamar al banco.\n", encoding="utf-8")
+        obsidian.Boveda(self.cfg["obsidian"]).actualizar_indices()
+        self.assertIn(f"- [x] {tarea}", ruta.read_text(encoding="utf-8"))
+        self.assertFalse(copia.exists())
+        self.assertTrue((self.boveda / ".conflictos" / copia.name).exists())
+        self.assertTrue(con_notas.exists())  # tiene algo escrito a mano: se deja para revisarla
+
     def test_diario_respeta_nota_hecha_a_mano(self):
         diario = self.boveda / "Diario"
         diario.mkdir(parents=True)
