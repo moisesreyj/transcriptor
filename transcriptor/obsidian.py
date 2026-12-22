@@ -359,12 +359,23 @@ class Boveda:
                           "tareas": tareas_de(texto)})
         return sorted(notas, key=lambda n: (n["fecha"], n["nombre"]), reverse=True)
 
+    def _copias_en_conflicto(self) -> list[Path]:
+        """Copias que deja Syncthing cuando el PC y el celular cambian a la vez un índice
+        ("Pendientes.sync-conflict-20261215-180315-LMYQPPF.md")."""
+        copias = sorted(self.raiz.glob(f"{self.pendientes.stem}.sync-conflict-*.md"))
+        for c in (self.diario, self.semanas, self.personas, self.temas):
+            if c.is_dir():
+                copias += sorted(c.glob("*.sync-conflict-*.md"))
+        return copias
+
     def _sincronizar_hechas(self, notas: list[dict]) -> None:
-        """Lo marcado [x] en Pendientes o en el diario se marca también en la nota de la grabación."""
+        """Lo marcado [x] en Pendientes o en el diario se marca también en la nota de la grabación.
+        También lo marcado en las copias en conflicto de Syncthing, que luego salen de la bóveda."""
         hechas: dict[str, set[str]] = defaultdict(set)
+        copias = self._copias_en_conflicto()
         indices = [self.pendientes] + [r for c in (self.diario, self.semanas, self.personas, self.temas)
-                                     if c.is_dir() for r in sorted(c.glob("*.md"))]
-        for indice in indices:
+                                     if c.is_dir() for r in sorted(c.glob("*.md")) if r not in copias]
+        for indice in indices + copias:
             if indice.exists():
                 for nota, tarea in marcadas_en_indice(indice.read_text(encoding="utf-8")):
                     hechas[nota].add(tarea)
@@ -374,6 +385,22 @@ class Boveda:
                 if nuevo != n["texto"]:
                     n["ruta"].write_text(nuevo, encoding="utf-8")
                     n["texto"], n["tareas"] = nuevo, tareas_de(nuevo)
+        for copia in copias:
+            self._retirar_copia(copia)
+
+    def _retirar_copia(self, copia: Path) -> None:
+        """Saca de la bóveda una copia en conflicto ya aprovechada (queda en .conflictos/, oculta en
+        Obsidian). Si en "Mis notas" tiene algo que el original no tiene, se deja para revisarla a mano."""
+        original = copia.with_name(re.sub(r"\.sync-conflict-[^.]+$", "", copia.stem) + ".md")
+        mias = mis_notas_de(copia)
+        if mias and (not original.exists() or mias not in original.read_text(encoding="utf-8")):
+            return
+        destino = self.raiz / ".conflictos" / copia.relative_to(self.raiz)
+        try:
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            copia.replace(destino)
+        except OSError:
+            pass  # abierta en otro programa: se intenta en la próxima vuelta
 
     def actualizar_indices(self, hoy: date | None = None) -> None:
         """Regenera la nota de Pendientes y las notas diarias a partir de las grabaciones."""
