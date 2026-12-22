@@ -6,6 +6,8 @@ import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.view.Gravity
 import android.widget.Button
@@ -26,6 +28,11 @@ class MainActivity : Activity() {
     private lateinit var estado: TextView
     private lateinit var resumen: TextView
     private lateinit var clasificar: Button
+    private lateinit var pc: TextView
+    private val reloj = Handler(Looper.getMainLooper())
+    private val refrescar = object : Runnable {
+        override fun run() { mostrarPc(); reloj.postDelayed(this, 20_000) }
+    }
     @Volatile private var ocupado = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,6 +50,12 @@ class MainActivity : Activity() {
         fun boton(texto: String, accion: () -> Unit) = col.addView(Button(this).apply { text = texto; setOnClickListener { accion() } })
         clasificar = Button(this).apply { setOnClickListener { startActivity(Intent(context, ClasificarVoces::class.java)) } }
         col.addView(clasificar, 0)
+        // Qué hace el PC ahora (lo deja "vigilar" en la bóveda); al tocarlo abre la última grabación
+        pc = TextView(this).apply {
+            textSize = 15f; setPadding(m / 2, m / 2, m / 2, m)
+            setOnClickListener { abrirUltima() }
+        }
+        col.addView(pc, 1)
         boton("Importar ahora") { importar(esperarMontaje = false) }
         boton("Agregar grabadora (elige su carpeta REC_FILE)") { elegirCarpeta(PEDIR_ORIGEN) }
         boton("Elegir carpeta de destino (la que envía Syncthing)") { elegirCarpeta(PEDIR_DESTINO) }
@@ -109,12 +122,37 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        reloj.post(refrescar)
         if (::resumen.isInitialized) actualizar(estado.text?.toString())
         clasificar.text = "🗣️ Clasificar voces"
         thread {
             val n = runCatching { Voces(this).pendientes().size }.getOrDefault(0)
             if (n > 0) runOnUiThread { clasificar.text = "🗣️ Clasificar voces ($n)" }
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        reloj.removeCallbacks(refrescar)
+    }
+
+    private var ultimaNota = ""
+
+    private fun mostrarPc() {
+        thread {
+            val linea = runCatching { EstadoPc(this).leer() }.getOrNull()
+            runOnUiThread {
+                pc.visibility = if (linea == null) android.view.View.GONE else android.view.View.VISIBLE
+                pc.text = linea?.texto.orEmpty()
+                ultimaNota = linea?.nota.orEmpty()
+            }
+        }
+    }
+
+    private fun abrirUltima() {
+        if (ultimaNota.isEmpty()) return
+        val uri = Uri.parse("obsidian://open?vault=${Uri.encode(avisos.nombreBoveda())}&file=${Uri.encode(ultimaNota)}")
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
     }
 
     private fun elegirChatsConArchivos() {

@@ -13,6 +13,7 @@ from watchdog.observers import Observer
 
 from .config import CARPETAS_SIN_GRABACIONES, EXTENSIONES_AUDIO
 from .avisos import Alertas, explicar
+from .estado import Estado
 from .gmail import Gmail
 from .mensajes import Mensajes
 from .grabadora import Importador, vigilar_conexiones
@@ -98,6 +99,9 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
     pendientes: set[Path] = set()  # en la cola o procesándose
     fallidos: dict[Path, float] = {}  # para no reintentar cada minuto lo que falla
     candado_cola = threading.Lock()
+    bov = procesador.boveda()
+    estado = Estado(bov.raiz if bov else None)
+    procesador.al_etapa = estado.etapa
 
     def encolar(ruta: Path) -> None:
         with candado_cola:
@@ -146,7 +150,9 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
                     continue
                 if procesador.ya_procesado(ruta):
                     continue
+                estado.empezar(ruta.name, len(pendientes) - 1)
                 procesador.procesar(ruta)
+                estado.terminar(len(pendientes) - 1, procesador.ultima_nota, bov.raiz if bov else None)
                 fallidos.pop(ruta, None)
                 alertas.resolver(f"procesar:{ruta.name}", "✅ Ya se procesó", ruta.name)
                 for causa in CAUSAS:
@@ -155,6 +161,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
                 fallidos[ruta] = time.time()
                 log.exception("Error procesando %s (se reintentará en %d min)", ruta, REINTENTO // 60)
                 causa, texto = explicar(e)
+                estado.terminar(len(pendientes) - 1, error=texto or str(e)[:200])
                 if causa:
                     alertas.alertar(f"causa:{causa}", "⚠️ Las grabaciones no se están resumiendo", texto)
                 else:
@@ -163,6 +170,7 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
             finally:
                 with candado_cola:
                     pendientes.discard(ruta)
+                estado.cola(len(pendientes))
                 cola.task_done()
 
     threading.Thread(target=trabajador, daemon=True).start()
@@ -220,6 +228,12 @@ def vigilar(procesador: Procesador, config: dict, detener: threading.Event | Non
     correo = Gmail(config)
     if correo.activo:
         log.info("Gmail: correos nuevos cada %s min en %s", config["gmail"].get("cada_minutos", 15), correo.carpeta)
+    def latir() -> None:
+        # En su propio hilo: las tareas de cada minuto (fichas, correos) pueden tardar
+        while not detener.wait(30):
+            estado.latido()
+
+    threading.Thread(target=latir, daemon=True, name="estado").start()
     cada = config.get("revision_periodica", 60)
     ultima = time.time()
     indices()
