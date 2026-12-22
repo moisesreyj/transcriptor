@@ -44,6 +44,8 @@ class Procesador:
         self.cliente_claude = cliente_claude
         self.salida = Path(config["carpeta_salida"])
         self.ruta_estado = self.salida / ".procesados.json"
+        self.al_etapa = None  # "vigilar" lo usa para mostrar en el celular en qué va
+        self.ultima_nota: Path | None = None
 
     @property
     def con_voces(self) -> bool:
@@ -115,8 +117,10 @@ class Procesador:
         con_resumen = self.config["resumen"]["activo"] if con_resumen is None else con_resumen
         destino = self.carpeta_para(ruta)
 
+        self.ultima_nota = None
         t = salida.cargar_transcripcion(destino)
         if t is None:
+            self._etapa("Transcribiendo")
             log.info("Transcribiendo %s ...", ruta.name)
             inicio = time.time()
             t = self.motor.transcribir(ruta, al_avanzar=_barra)
@@ -128,9 +132,13 @@ class Procesador:
             log.info("Usando transcripción existente de %s", destino.name)
 
         if self.con_voces and hb.leer_info(destino) is None and t.segmentos:
+            self._etapa("Separando voces")
             self._separar_voces(ruta, t, destino)
 
+        if con_resumen:
+            self._etapa("Resumiendo")
         nota = self._resumir(t, destino, ruta.name) if con_resumen else None
+        self.ultima_nota = nota
 
         estado = self._estado()
         estado[self._clave(ruta)] = destino.name
@@ -152,6 +160,13 @@ class Procesador:
                 texto += f" {sin_nombre} voz(ces) por nombrar en «Voces por nombrar»."
             self.avisar(f"🎙️ {nota.stem}", texto, nota, tipo="grabacion")
         return destino
+
+    def _etapa(self, texto: str) -> None:
+        if self.al_etapa:
+            try:
+                self.al_etapa(texto)
+            except Exception:
+                log.debug("No se pudo anotar la etapa", exc_info=True)
 
     def _resumir(self, t: Transcripcion, destino: Path, nombre: str) -> Path | None:
         """Resume y, si hay bóveda, escribe la nota de Obsidian (la devuelve)."""
