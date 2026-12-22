@@ -269,6 +269,52 @@ En la nota **`Buscar.md`** escribe `Buscar: plan de pagos` y deja de escribir. E
 
 Desde el PC: `python -m transcriptor buscar plan de pagos`.
 
+### Preguntarle a Claude por tus pendientes (MCP)
+En cualquier sesión o chat nuevo en este PC, Claude puede leer tus tareas y grabaciones de Obsidian.
+
+**Qué puedes preguntar:**
+- "¿Qué tengo pendiente para hoy?"
+- "¿Qué tareas tengo vencidas del proyecto X?"
+- "Muéstrame la nota de la reunión con Juan."
+
+**Instalación:**
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements-mcp.txt
+```
+
+**Conectar a Claude Code (PowerShell):**
+```powershell
+claude mcp add --scope user segundo-cerebro -- C:\ruta\transcriptor\.venv\Scripts\python.exe C:\ruta\transcriptor\scripts\servidor_mcp.py
+```
+
+**Conectar a la app de escritorio:**
+En *Ajustes > Desarrollador > Editar configuración* (`claude_desktop_config.json`), añade:
+```json
+{
+  "mcpServers": {
+    "segundo-cerebro": {
+      "command": "C:\\ruta\\transcriptor\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\ruta\\transcriptor\\scripts\\servidor_mcp.py"]
+    }
+  }
+}
+```
+*(Reinicia la app de Claude tras guardar).*
+
+**Herramientas disponibles:**
+| Herramienta | Descripción |
+| --- | --- |
+| `pendientes` | Lista tareas (filtradas por fecha y palabras clave). |
+| `buscar` | Busca palabras en las grabaciones y dice el minuto exacto. |
+| `leer_nota` | Lee una nota completa de Obsidian. |
+| `marcar_hecha` | Marca una tarea como hecha; en menos de un minuto sale de `Pendientes.md`. |
+
+**Privacidad:**
+- Corre exclusivamente de forma local en tu PC: no abre puertos ni sale a internet.
+- No expone correos, WhatsApp ni Teams.
+- Solo lee las notas de Obsidian que Claude necesite consultar para responderte (lo consultado sí se envía a la API de Claude).
+- No funciona en el celular ni en la versión web.
+
 ## Correos de Gmail en el segundo cerebro
 
 Cada correo nuevo se vuelve una nota en la carpeta `Correos` de la bóveda: asunto, remitente, fecha, adjuntos (solo los nombres), el texto y un enlace para abrirlo en Gmail. Solo pide permiso de **lectura**: no puede enviar, borrar ni cambiar nada. No trae spam, promociones ni redes sociales (se cambia en `gmail.consulta`, con el mismo buscador de Gmail).

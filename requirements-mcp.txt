@@ -1,0 +1,2 @@
+# Opcional: consultar los pendientes desde Claude (servidor MCP local)
+mcp>=1.10,<2
