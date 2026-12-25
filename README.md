@@ -330,6 +330,16 @@ El otro PC consulta este por Tailscale: la bóveda no se copia. Este equipo tien
 
 **Qué se ve desde allá** (sección `mcp_red` de `config.yaml`): solo las grabaciones con alguno de los `temas` y sin ningún tema fuera de `temas` y `temas_junto`. Un tema nuevo queda oculto hasta que lo añadas. Para ocultar una nota concreta, ponla en `notas_excluidas`. No se ven el diario, los resúmenes semanales, las fichas ni lo escrito a mano en `Pendientes.md`. Los temas los pone la IA: revisa de vez en cuando que no se cuele algo personal. Reinicia la tarea después de cambiar `config.yaml`.
 
+**Qué puede guardar el otro PC** (`mcp_red.guardar`): con la herramienta `guardar_trabajo`, solo tres tipos de nota, en la carpeta `Trabajo` de la bóveda:
+
+| Tipo | Nota | Se reemplaza |
+| --- | --- | --- |
+| `bitacora` | `AAAA-MM-DD Bitácora de trabajo` | la del mismo día |
+| `estado` | `Estado del trabajo` (sus tareas salen en Pendientes) | siempre |
+| `informe` | `AAAA-MM Informe de trabajo` | el del mismo mes |
+
+El nombre y la carpeta los pone este PC, así que no puede tocar otras notas. Al reemplazar se conservan "Mis notas" y las tareas ya hechas. Se rechaza lo que parezca una clave o una contraseña, pero es solo una red de seguridad: revisa lo que envías. Para que solo pueda consultar, pon `guardar: false`.
+
 Lo que Claude consulte queda en el historial de conversaciones del otro PC. Para cambiar la clave, borra el archivo y reinicia la tarea. Para apagarlo: `tailscale serve --tcp=8765 off` y `scripts\tarea-segundo-cerebro.ps1 -Quitar`.
 
 ## Correos de Gmail en el segundo cerebro

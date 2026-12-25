@@ -93,6 +93,8 @@ class Semanal:
     def _por_semana(self) -> dict[date, list[dict]]:
         semanas: dict[date, list[dict]] = defaultdict(list)
         for n in self.bov._leer_notas():
+            if n["nombre"] == obsidian.ESTADO_TRABAJO:
+                continue  # cambia de fecha cada día: haría regenerar semanas ya cerradas
             semanas[lunes_de(n["fecha"].date())].append(n)
         for notas in semanas.values():
             notas.sort(key=lambda n: n["fecha"])

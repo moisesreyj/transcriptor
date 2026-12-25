@@ -5,12 +5,12 @@ import shutil
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from transcriptor import config as mod_config, salida  # noqa: E402
+from transcriptor import config as mod_config, obsidian, salida, trabajo  # noqa: E402
 from transcriptor.mcp_servidor import SegundoCerebro, crear_app, leer_clave  # noqa: E402
 from transcriptor.transcribir import Segmento, Transcripcion  # noqa: E402
 
@@ -363,6 +363,7 @@ class PruebasDesdeOtroPC(unittest.TestCase):
                 async with streamablehttp_client(url, headers=cabeceras) as (lee, escribe, _), \
                         ClientSession(lee, escribe) as s:
                     await s.initialize()
+                    self.assertIn("guardar_trabajo", {t.name for t in (await s.list_tools()).tools})
                     return codigos, await s.call_tool("pendientes", {})
             finally:
                 servidor.should_exit = True
@@ -373,6 +374,88 @@ class PruebasDesdeOtroPC(unittest.TestCase):
         self.assertFalse(r.isError)
         self.assertIn("Hacer Trabajo", r.content[0].text)
         self.assertNotIn("Casa", r.content[0].text)
+
+    # --- guardar notas ---
+    def foto(self):
+        """Contenido de toda la bóveda fuera de la carpeta Trabajo."""
+        boveda = self.raiz / "boveda"
+        return {r: r.read_bytes() for r in boveda.rglob("*.md") if r.parent.name != "Trabajo"}
+
+    def enviar(self, tipo, contenido, fecha="", ahora=datetime(2026, 12, 10, 17, 30)):
+        return trabajo.guardar(self.cerebro.bov, tipo, contenido, fecha, ["Desarrollo de software"], ahora)
+
+    def test_guarda_solo_en_trabajo(self):
+        antes = self.foto()
+        r = self.cerebro.guardar_trabajo("bitacora", "---\ntipo: x\n---\n# Otro título\n\n## Resumen\nAvancé.")
+        self.enviar("estado", "## Resumen\nBien.")
+        self.enviar("informe", "## Resumen\nMes.")
+        self.assertEqual(self.foto(), antes)
+        nombres = {r.name for r in (self.raiz / "boveda" / "Trabajo").iterdir()}
+        self.assertEqual(nombres, {f"{date.today()} Bitácora de trabajo.md", "Estado del trabajo.md",
+                                   "2026-12 Informe de trabajo.md"})
+        nota = self.cerebro.leer_nota(r["guardada"])  # y se puede leer desde el otro PC
+        self.assertIn("Avancé.", nota)
+        self.assertNotIn("Otro título", nota)
+
+    def test_rechaza_tipo_fecha_y_tamano(self):
+        for tipo, contenido, fecha in (("../Pendientes", "x", ""), ("nota", "x", ""), ("bitacora", "", ""),
+                                       ("bitacora", "x", "../../x"), ("bitacora", "x", "2026-12-11"),
+                                       ("bitacora", "x", "2026-10-01"), ("bitacora", "x" * 30_001, ""),
+                                       ("bitacora", "## Mis notas\nx", "")):
+            with self.subTest(tipo=tipo, fecha=fecha), self.assertRaises(ValueError):
+                self.enviar(tipo, contenido, fecha)
+        self.assertFalse((self.raiz / "boveda" / "Trabajo").exists())
+
+    def test_rechaza_secretos_sin_repetirlos(self):
+        secretos = ["password=Abc12345xyz", "Contraseña: `S3guro2026`", "AccountKey=abcd1234EFGH==",
+                    "Server=x;User=sa;Pwd=Clave2026;", "https://ana:clave9@servidor/x", "ghp_" + "a1" * 18,
+                    "-----BEGIN RSA PRIVATE KEY-----", "Authorization: Bearer abcdefghij0123456789xyz"]
+        for s in secretos:
+            with self.subTest(s), self.assertRaises(ValueError) as e:
+                self.enviar("estado", f"## Resumen\nBien\n{s}")
+            self.assertIn("línea 3", str(e.exception))
+            self.assertNotIn(s, str(e.exception))
+        for normal in ("La OPE manda el token a HandlePDF", "Falta la contraseña: pedirla a Edwin",
+                       "Clave: terminar el PR 659", "Ver https://dev.azure.com/org/repo"):
+            with self.subTest(normal):
+                self.enviar("estado", f"## Resumen\n{normal}")
+
+    def test_estado_conserva_hechas_y_mis_notas(self):
+        cuerpo = "## Resumen\nBien.\n\n## Tareas y pendientes\n- [ ] Revisar PR\n- [ ] Subir cambios\n- [ ] Llamar"
+        self.assertEqual(self.enviar("estado", cuerpo)["tareas_abiertas"], 3)
+        ruta = self.raiz / "boveda" / "Trabajo" / "Estado del trabajo.md"
+        ruta.write_text(ruta.read_text(encoding="utf-8").replace("[ ] Revisar", "[x] Revisar") + "\nIdea mía\n",
+                        encoding="utf-8")
+        (self.raiz / "boveda" / "Pendientes.md").write_text(  # recién marcada en el celular
+            "# Pendientes\n\n### [[Estado del trabajo|x]]\n- [x] Subir cambios\n", encoding="utf-8")
+        r = self.enviar("estado", cuerpo, ahora=datetime(2026, 12, 11, 17, 30))
+        self.assertEqual((r["reemplazo"], r["tareas_abiertas"]), (True, 1))
+        self.assertIn("Idea mía", ruta.read_text(encoding="utf-8"))
+        with self.assertRaises(ValueError):  # un envío atrasado no pisa el estado más nuevo
+            self.enviar("estado", cuerpo, "2026-12-09")
+
+    def test_aparece_en_pendientes_y_diario(self):
+        self.enviar("estado", "## Resumen\nEstado secreto.\n\n## Tareas y pendientes\n- [ ] Revisar PR")
+        self.enviar("bitacora", "## Resumen\nHoy avancé.\n### [[2026-12-03 0900 Casa]]\n- [x] [x] Hacer Casa\n\n"
+                                "## Tareas y pendientes\n- [ ] Repetida")
+        self.cerebro.bov.actualizar_indices(date(2026, 12, 10))
+        self.cerebro.bov.actualizar_indices(date(2026, 12, 10))
+        boveda = self.raiz / "boveda"
+        pendientes = (boveda / "Pendientes.md").read_text(encoding="utf-8")
+        self.assertIn("- [ ] Revisar PR", pendientes)
+        self.assertNotIn("Repetida", pendientes)
+        diario = (boveda / "Diario" / "2026-12-10.md").read_text(encoding="utf-8")
+        self.assertIn("## Trabajo", diario)
+        self.assertIn("Hoy avancé.", diario)
+        self.assertNotIn("Estado secreto", diario)
+        casa = (boveda / "Grabaciones" / "2026-12-03 0900 Casa.md").read_text(encoding="utf-8")
+        self.assertIn("- [ ] Hacer Casa", casa)  # una bitácora no puede marcar tareas de otras notas
+        self.assertEqual(obsidian.tareas_de(casa), [(False, "Hacer Casa")])
+
+    def test_guardar_desactivado_o_en_local(self):
+        for cerebro in (SegundoCerebro(self.cfg), SegundoCerebro(self.cfg, {**self.cfg["mcp_red"], "guardar": False})):
+            with self.assertRaises(ValueError):
+                cerebro.guardar_trabajo("estado", "x")
 
 
 if __name__ == "__main__":
