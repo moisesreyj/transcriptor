@@ -126,6 +126,15 @@ mensajes:
   # teams_yo: "Tu nombre en Teams"   # para no ponerte en el nombre de los chats (se adivina solo)
 
 # Segundos que el archivo debe quedarse sin cambiar de tamaño antes de procesarlo
+# Segundo cerebro para otro PC (p. ej. el del trabajo) por Tailscale. Ver README, "Desde otro PC".
+# Una nota se ve si tiene alguno de "temas" y ningún tema fuera de las dos listas.
+mcp_red:
+  puerto: 8765
+  temas: [Desarrollo de software, Pruebas de software, Gestión de reuniones]
+  temas_junto: [Organización personal]
+  notas_excluidas: []          # nombres de notas que nunca se muestran, p. ej. ["2026-12-10 0900 Reunión con Ana"]
+  clave_archivo: ""            # por defecto ~/.transcriptor/mcp-red.clave (se crea sola)
+
 espera_archivo_estable: 5
 
 # Cada cuántos segundos "vigilar" revisa la carpeta por si se perdió algún aviso de archivo nuevo

@@ -10,8 +10,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from transcriptor import config as mod_config  # noqa: E402
-from transcriptor.mcp_servidor import SegundoCerebro  # noqa: E402
+from transcriptor import config as mod_config, salida  # noqa: E402
+from transcriptor.mcp_servidor import SegundoCerebro, crear_app, leer_clave  # noqa: E402
+from transcriptor.transcribir import Segmento, Transcripcion  # noqa: E402
 
 
 class PruebasSegundoCerebro(unittest.TestCase):
@@ -248,6 +249,130 @@ fecha: 2026-12-10T10:00
         self.assertEqual(nombres, {"pendientes", "buscar", "leer_nota", "marcar_hecha"})
         self.assertFalse(r.isError)
         self.assertIn("Llamar al técnico", r.content[0].text)
+
+
+CLAVE = "k" * 40
+
+
+class PruebasDesdeOtroPC(unittest.TestCase):
+    """Con --red solo se ven las grabaciones de trabajo, y solo con la clave."""
+
+    def setUp(self):
+        self.raiz = Path(tempfile.mkdtemp())
+        self.cfg = mod_config.cargar(None)
+        self.cfg["carpeta_entrada"] = self.raiz / "entrada"
+        self.cfg["carpeta_salida"] = self.raiz / "salida"
+        self.cfg["obsidian"].update(activo=True, boveda=str(self.raiz / "boveda"))
+        self.cfg["mcp_red"]["notas_excluidas"] = ["2026-12-05 0900 Excluida"]
+        self.nota("2026-12-01 0900 Trabajo", "Desarrollo de software", "Organización personal")
+        self.nota("2026-12-02 0900 Mezclada", "Desarrollo de software", "Vida familiar")
+        self.nota("2026-12-03 0900 Casa", "Organización personal")
+        self.nota("2026-12-04 0900 Sin temas")
+        self.nota("2026-12-05 0900 Excluida", "Desarrollo de software")
+        self.nota("2026-12-06 0900 Tema nuevo", "Pruebas de software", "Finanzas")
+        boveda = self.raiz / "boveda"
+        (boveda / "Pendientes.md").write_text(
+            "---\ntipo: índice\n---\n# Pendientes\n\n## Mis notas\n- [ ] Tarea a mano\n", encoding="utf-8")
+        for carpeta in ("Diario", "Semanas", "Personas", "Temas", "Correos", "Mensajes"):
+            (boveda / carpeta).mkdir()
+            (boveda / carpeta / f"Ficha {carpeta}.md").write_text("privado", encoding="utf-8")
+        self.cerebro = SegundoCerebro(self.cfg, self.cfg["mcp_red"])
+
+    def tearDown(self):
+        shutil.rmtree(self.raiz, ignore_errors=True)
+
+    def nota(self, nombre, *temas):
+        """Nota con una tarea, y su grabación, donde se dice "presupuesto"."""
+        carpeta = self.raiz / "boveda" / "Grabaciones"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        lista = "temas:\n" + "".join(f'  - "[[{t}]]"\n' for t in temas) if temas else ""
+        ruta = carpeta / f"{nombre}.md"
+        ruta.write_text(f"---\ntipo: grabación\nfecha: {nombre[:10]}T09:00\n{lista}---\n\n# {nombre[16:]}\n\n"
+                        f"## Tareas y pendientes\n- [ ] Hacer {nombre[16:]}\n\n## Mis notas\n", encoding="utf-8")
+        grabacion = self.raiz / "salida" / f"{nombre[:10]}_0900_x"
+        salida.guardar_transcripcion(Transcripcion([Segmento(0, 2, f"presupuesto de {nombre[16:]}")], "es", 2),
+                                     grabacion)
+        (grabacion / "obsidian.json").write_text(json.dumps({"nota": str(ruta)}), encoding="utf-8")
+
+    def test_pendientes_solo_de_trabajo(self):
+        self.assertEqual([t["tarea"] for t in self.cerebro.pendientes()["tareas"]], ["Hacer Trabajo"])
+
+    def test_buscar_solo_en_trabajo(self):
+        r = self.cerebro.buscar("presupuesto")
+        self.assertEqual(r["total"], 1)
+        self.assertIn("Trabajo", r["resultados"][0])
+        self.assertEqual(SegundoCerebro(self.cfg).buscar("presupuesto")["total"], 6)  # en este PC, todas
+
+    def test_no_lee_ni_nombra_lo_demas(self):
+        self.assertIn("# Trabajo", self.cerebro.leer_nota("Trabajo"))
+        self.assertIn("# Trabajo", self.cerebro.leer_nota("2026-12"))  # parecido a todas: solo cuenta la visible
+        for nombre in ("Mezclada", "Casa", "Sin temas", "Excluida", "Tema nuevo", "Pendientes", "Ficha"):
+            with self.subTest(nombre), self.assertRaises(ValueError) as e:
+                self.cerebro.leer_nota(nombre)
+            self.assertIn("No hay ninguna nota", str(e.exception))
+
+    def test_no_marca_lo_demas(self):
+        ruta = self.raiz / "boveda" / "Grabaciones" / "2026-12-03 0900 Casa.md"
+        antes = ruta.read_bytes()
+        with self.assertRaises(ValueError):
+            self.cerebro.marcar_hecha("Hacer Casa", ruta.stem)
+        self.assertEqual(ruta.read_bytes(), antes)
+
+    def test_sin_temas_no_arranca(self):
+        with self.assertRaises(ValueError):
+            SegundoCerebro(self.cfg, {"temas": []})
+        with self.assertRaises(ValueError):
+            crear_app(SegundoCerebro(self.cfg), CLAVE)
+
+    def test_clave(self):
+        archivo = self.raiz / "claves" / "red.clave"
+        clave = leer_clave({"clave_archivo": str(archivo)})
+        self.assertGreaterEqual(len(clave), 32)
+        self.assertEqual(leer_clave({"clave_archivo": str(archivo)}), clave)
+        archivo.write_text("", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            leer_clave({"clave_archivo": str(archivo)})
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp"), "falta el paquete mcp (requirements-mcp.txt)")
+    def test_por_http(self):
+        """Como lo usa el otro PC: sin clave no entra; con ella solo ve lo de trabajo."""
+        import asyncio
+        import socket
+
+        import httpx
+        import uvicorn
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamablehttp_client
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            puerto = s.getsockname()[1]
+        url = f"http://127.0.0.1:{puerto}/mcp"
+
+        async def probar():
+            servidor = uvicorn.Server(uvicorn.Config(crear_app(self.cerebro, CLAVE), host="127.0.0.1", port=puerto,
+                                                     log_config=None))
+            tarea = asyncio.create_task(servidor.serve())
+            while not servidor.started:
+                await asyncio.sleep(0.05)
+            try:
+                async with httpx.AsyncClient() as c:
+                    codigos = [(await c.post(url, json={}, headers=h)).status_code for h in (
+                        {}, {"Authorization": "Bearer otra"}, {"Authorization": CLAVE})]
+                cabeceras = {"Authorization": f"Bearer {CLAVE}", "Host": "pc.ejemplo.ts.net:8765"}
+                async with streamablehttp_client(url, headers=cabeceras) as (lee, escribe, _), \
+                        ClientSession(lee, escribe) as s:
+                    await s.initialize()
+                    return codigos, await s.call_tool("pendientes", {})
+            finally:
+                servidor.should_exit = True
+                await tarea
+
+        codigos, r = asyncio.run(asyncio.wait_for(probar(), 40))
+        self.assertEqual(codigos, [401, 401, 401])
+        self.assertFalse(r.isError)
+        self.assertIn("Hacer Trabajo", r.content[0].text)
+        self.assertNotIn("Casa", r.content[0].text)
 
 
 if __name__ == "__main__":

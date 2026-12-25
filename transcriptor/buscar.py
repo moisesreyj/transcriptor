@@ -104,13 +104,16 @@ class Buscar:
             fecha = datetime(*map(int, m.groups())) if m else None
             yield carpeta, nota, fecha
 
-    def buscar(self, consulta: str) -> tuple[list[str], int]:
-        """Líneas de resultado (máximo MAX_RESULTADOS) y el total de coincidencias."""
+    def buscar(self, consulta: str, solo: set[str] | None = None) -> tuple[list[str], int]:
+        """Líneas de resultado (máximo MAX_RESULTADOS) y el total de coincidencias.
+        Con ``solo``, busca únicamente en las grabaciones de esas notas."""
         terms = terminos(consulta)
         if not terms:
             return [], 0
         lineas, total = [], 0
         for carpeta, nota, fecha in self._grabaciones():
+            if solo is not None and nota not in solo:
+                continue
             t = salida.cargar_transcripcion(carpeta)
             if t is None:
                 continue
