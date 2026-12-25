@@ -30,6 +30,8 @@ _FECHA_TAREA = re.compile(r"📅\s*(\d{4}-\d{2}-\d{2})")
 # En Pendientes, las tareas con fecha llevan al final de dónde vienen: "· desde [[nota|6 dic]]"
 _DESDE = re.compile(r"\s+· desde \[\[([^\]|#]+)(?:\|[^\]]*)?\]\]$")
 PERSONAL = "nota personal"
+TRABAJO = "trabajo"  # notas que envía el PC del trabajo (trabajo.py)
+ESTADO_TRABAJO = "Estado del trabajo"  # siempre la situación actual: no pertenece a un día ni a una semana
 MAX_PERSONAL = 20 * 60  # una sola voz y hasta 20 min: nota personal (si el modelo no dijo el tipo)
 
 
@@ -222,6 +224,7 @@ class Boveda:
         self.diario = self.raiz / cfg.get("carpeta_diario", "Diario")
         self.pendientes = self.raiz / f'{cfg.get("nota_pendientes", "Pendientes")}.md'
         self.semanas = self.raiz / cfg.get("carpeta_semanas", "Semanas")
+        self.trabajo = self.raiz / cfg.get("carpeta_trabajo", "Trabajo")
 
     @staticmethod
     def _existentes(carpeta: Path) -> list[str]:
@@ -340,7 +343,7 @@ class Boveda:
     # --- Pendientes y notas diarias ---
     def _leer_notas(self) -> list[dict]:
         notas = []
-        for ruta in self.notas.glob("*.md") if self.notas.is_dir() else []:
+        for ruta in [r for c in (self.notas, self.trabajo) if c.is_dir() for r in c.glob("*.md")]:
             if ".sync-conflict-" in ruta.name:  # copias en conflicto de Syncthing: no son grabaciones
                 continue
             texto = ruta.read_text(encoding="utf-8")
@@ -513,7 +516,7 @@ class Boveda:
                     voz.append(bloque)
                 partes.append("\n\n".join(voz))
             grabaciones = ["## Grabaciones"]
-            for n in (n for n in del_dia if n["clase"] != PERSONAL):
+            for n in (n for n in del_dia if n["clase"] not in (PERSONAL, TRABAJO)):
                 bloque = f"### [[{n['nombre']}|{n['fecha']:%H:%M} · {n['titulo']}]]"
                 if n["duracion"]:
                     bloque += f" ({n['duracion']})"
@@ -524,5 +527,10 @@ class Boveda:
                 if len(grabaciones) == 1:
                     grabaciones.append("Sin grabaciones.")
                 partes.append("\n\n".join(grabaciones))
+            trabajo = [n for n in del_dia if n["clase"] == TRABAJO and n["nombre"] != ESTADO_TRABAJO]
+            if trabajo:
+                partes.append("\n\n".join(["## Trabajo"] + [
+                    f"### [[{n['nombre']}|{n['titulo']}]]\n{seccion(n['texto'], 'Resumen')}".rstrip()
+                    for n in trabajo]))
             partes.append(f"{MIS_NOTAS}\n\n{mis_notas_de(ruta)}".rstrip())
             _escribir_si_cambia(ruta, "\n\n".join(partes) + "\n")

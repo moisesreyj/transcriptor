@@ -9,6 +9,7 @@ Lee las tareas de las notas de las grabaciones, no de ``Pendientes.md``: así es
 
 Con ``--red`` atiende a otro PC por HTTP: escucha solo en 127.0.0.1 (Tailscale lo publica dentro de
 la red privada), pide una clave y muestra únicamente las grabaciones de los temas de ``mcp_red``.
+El otro PC también puede guardar notas, pero solo en la carpeta Trabajo (ver ``trabajo.py``).
 """
 from __future__ import annotations
 
@@ -21,10 +22,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import config as mod_config
-from . import obsidian
+from . import obsidian, trabajo
 from .buscar import Buscar, _plano
-from .semanal import _lista
 from .proceso import Procesador
+from .semanal import _lista
 
 CUANDO = ("todas", "vencidas", "hoy", "semana", "con_fecha", "sin_fecha")
 MAX_NOTA = 60_000  # letras: una transcripción larga no debe llenar la conversación
@@ -38,7 +39,9 @@ INSTRUCCIONES = (
 )
 INSTRUCCIONES_RED = (
     " Desde este equipo solo se ven las grabaciones de trabajo: si algo no aparece, puede que exista en el "
-    "PC principal. Aquí no están el diario, los resúmenes semanales, las fichas ni la nota Pendientes."
+    "PC principal. Aquí no están el diario, los resúmenes semanales, las fichas ni la nota Pendientes. "
+    "`buscar` solo mira las grabaciones; lo que se envía desde este equipo está en las notas `Estado del trabajo`, "
+    "`AAAA-MM-DD Bitácora de trabajo` y `AAAA-MM Informe de trabajo`."
 )
 
 
@@ -117,7 +120,7 @@ class SegundoCerebro:
     def _ruta_nota(self, nombre: str) -> Path:
         """Nota por su nombre. Se compara con las que existen: nunca se arma una ruta con lo que llega."""
         buscado = _plano(re.sub(r"\.md$", "", nombre.strip().strip("[]").split("|")[0].split("/")[-1]))
-        carpetas = (self.bov.notas, self.bov.personas, self.bov.temas, self.bov.semanas, self.bov.diario)
+        carpetas = (self.bov.notas, self.bov.trabajo, self.bov.personas, self.bov.temas, self.bov.semanas, self.bov.diario)
         if self.filtro is None:
             rutas = [self.bov.pendientes] + [r for c in carpetas if c.is_dir() for r in sorted(c.glob("*.md"))]
         else:
@@ -148,6 +151,11 @@ class SegundoCerebro:
             raise ValueError("Esa tarea no está en la nota: copia el texto exacto que devuelve `pendientes`")
         ruta.write_text(obsidian.marcar_hechas(texto, {tarea}), encoding="utf-8")
         return {"hecha": True, "tarea": tarea, "nota": ruta.stem}
+
+    def guardar_trabajo(self, tipo: str, contenido: str, fecha: str = "") -> dict:
+        if self.filtro is None or not self.filtro.get("guardar"):
+            raise ValueError("Guardar notas está desactivado (mcp_red.guardar)")
+        return trabajo.guardar(self.bov, tipo, contenido, fecha, temas=self.filtro["temas"][:1])
 
 
 def crear_servidor(cerebro: SegundoCerebro, **opciones):
@@ -186,6 +194,21 @@ def crear_servidor(cerebro: SegundoCerebro, **opciones):
         """Marca una tarea como hecha en Obsidian. Solo cuando el usuario lo pida.
         tarea y nota: exactamente como las devuelve `pendientes`."""
         return cerebro.marcar_hecha(tarea, nota)
+
+    if cerebro.filtro is not None and cerebro.filtro.get("guardar"):
+        @servidor.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                                                   openWorldHint=False))
+        def guardar_trabajo(tipo: str, contenido: str, fecha: str = "") -> dict:
+            """Guarda en el segundo cerebro una nota del trabajo. Solo cuando el usuario lo pida o lo haya aprobado.
+
+            tipo: "bitacora" (una por día), "estado" (una sola, siempre la actual) o "informe" (uno por mes).
+            Si ya existe la de ese día o mes, la reemplaza entera: envía siempre el contenido completo.
+            contenido: Markdown sin propiedades ni título, con una sección "## Resumen" al principio. Las tareas van
+            solo en "estado", como "- [ ] texto" dentro de "## Tareas y pendientes"; con fecha, "📅 AAAA-MM-DD" al final.
+            Una tarea que el usuario ya marcó como hecha sigue hecha si llega con el mismo texto.
+            fecha: AAAA-MM-DD, solo para un envío atrasado.
+            Nunca incluyas claves, contraseñas, código fuente, datos de clientes ni direcciones internas."""
+            return cerebro.guardar_trabajo(tipo, contenido, fecha)
 
     return servidor
 

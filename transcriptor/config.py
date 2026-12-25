@@ -73,6 +73,7 @@ POR_DEFECTO: dict[str, Any] = {
         "nota_preguntas": "Preguntas",
         "espera_pregunta": 30,
         "nota_buscar": "Buscar",
+        "carpeta_trabajo": "Trabajo",
         "carpeta_semanas": "Semanas",
         "hora_cierre_semana": 20,
         "hora_pendientes": 7,
@@ -111,6 +112,7 @@ POR_DEFECTO: dict[str, Any] = {
         "temas": ["Desarrollo de software", "Pruebas de software", "Gestión de reuniones"],
         "temas_junto": ["Organización personal"],  # pueden acompañar a los de arriba, pero no bastan solos
         "notas_excluidas": [],    # nombres de notas que no se muestran aunque el tema coincida
+        "guardar": True,          # el otro PC puede guardar notas, solo en obsidian.carpeta_trabajo
         "clave_archivo": "",      # por defecto ~/.transcriptor/mcp-red.clave (se crea sola)
     },
     "espera_archivo_estable": 5,
