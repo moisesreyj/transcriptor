@@ -106,6 +106,13 @@ POR_DEFECTO: dict[str, Any] = {
         "describir_fotos": True,  # Claude describe las fotos de los chats elegidos (solo con motor claude)
         "modelo_fotos": "claude-haiku-5-5",  # barato y suficiente para describir fotos
     },
+    "mcp_red": {                  # segundo cerebro para otro PC (python -m transcriptor.mcp_servidor --red)
+        "puerto": 8765,           # solo en 127.0.0.1: Tailscale lo lleva al otro PC
+        "temas": ["Desarrollo de software", "Pruebas de software", "Gestión de reuniones"],
+        "temas_junto": ["Organización personal"],  # pueden acompañar a los de arriba, pero no bastan solos
+        "notas_excluidas": [],    # nombres de notas que no se muestran aunque el tema coincida
+        "clave_archivo": "",      # por defecto ~/.transcriptor/mcp-red.clave (se crea sola)
+    },
     "espera_archivo_estable": 5,
     "revision_periodica": 60,
 }

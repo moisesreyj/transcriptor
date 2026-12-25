@@ -310,10 +310,27 @@ En *Ajustes > Desarrollador > Editar configuración* (`claude_desktop_config.jso
 | `marcar_hecha` | Marca una tarea como hecha; en menos de un minuto sale de `Pendientes.md`. |
 
 **Privacidad:**
-- Corre exclusivamente de forma local en tu PC: no abre puertos ni sale a internet.
+- Corre de forma local en tu PC: no abre puertos ni sale a internet, salvo que actives el acceso desde otro PC (abajo).
 - No expone correos, WhatsApp ni Teams.
 - Solo lee las notas de Obsidian que Claude necesite consultar para responderte (lo consultado sí se envía a la API de Claude).
 - No funciona en el celular ni en la versión web.
+
+#### Desde otro PC (p. ej. el del trabajo)
+El otro PC consulta este por Tailscale: la bóveda no se copia. Este equipo tiene que estar encendido y conectado.
+
+1. En PowerShell **como administrador**, desde la carpeta del proyecto (arranca con Windows):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\tarea-segundo-cerebro.ps1
+   ```
+2. Publícalo dentro de tu Tailscale (se conserva al reiniciar):
+   ```powershell
+   tailscale serve --bg --tcp=8765 tcp://127.0.0.1:8765
+   ```
+3. En el otro PC, conecta Claude Code a `http://NOMBRE-COMPLETO:8765/mcp` (el que muestra `tailscale serve status`, terminado en `.ts.net`) con la cabecera `Authorization: Bearer CLAVE`. La clave está en `~/.transcriptor/mcp-red.clave` y se crea sola la primera vez.
+
+**Qué se ve desde allá** (sección `mcp_red` de `config.yaml`): solo las grabaciones con alguno de los `temas` y sin ningún tema fuera de `temas` y `temas_junto`. Un tema nuevo queda oculto hasta que lo añadas. Para ocultar una nota concreta, ponla en `notas_excluidas`. No se ven el diario, los resúmenes semanales, las fichas ni lo escrito a mano en `Pendientes.md`. Los temas los pone la IA: revisa de vez en cuando que no se cuele algo personal. Reinicia la tarea después de cambiar `config.yaml`.
+
+Lo que Claude consulte queda en el historial de conversaciones del otro PC. Para cambiar la clave, borra el archivo y reinicia la tarea. Para apagarlo: `tailscale serve --tcp=8765 off` y `scripts\tarea-segundo-cerebro.ps1 -Quitar`.
 
 ## Correos de Gmail en el segundo cerebro
 
